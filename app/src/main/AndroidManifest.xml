@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <application
+        android:allowBackup="false"
+        android:label="Underwater"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Underwater">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- كل تبويب في عملية أندرويد منفصلة، ولكل عملية محرك GeckoView
+             خاص بها وملف تعريف (profile) وبروكسي وبصمة خاصة فيه.
+             خدمة OpenVPN معلنة في manifest مكتبة tim06 نفسها،
+             وخدمة Tor معلنة في manifest مكتبة tor-android — لا تُعاد
+             كتابة أي منهما هنا. -->
+        <activity android:name=".Tab1Activity" android:process=":tab1" android:exported="false" />
+        <activity android:name=".Tab2Activity" android:process=":tab2" android:exported="false" />
+        <activity android:name=".Tab3Activity" android:process=":tab3" android:exported="false" />
+        <activity android:name=".Tab4Activity" android:process=":tab4" android:exported="false" />
+        <activity android:name=".Tab5Activity" android:process=":tab5" android:exported="false" />
+        <activity android:name=".Tab6Activity" android:process=":tab6" android:exported="false" />
+    </application>
+</manifest>

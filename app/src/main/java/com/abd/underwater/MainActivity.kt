@@ -1,0 +1,500 @@
+package com.abd.underwater
+
+import android.content.Intent
+import android.os.Bundle
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import com.tim.basevpn.state.ConnectionState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** الشاشة الرئيسية: مدير التبويبات المعزولة + بطاقة VPN الكامل +
+ * بطاقة Tor + ملاحظة الحدود الصادقة. هذه العملية لا تنشئ أي
+ * محرك GeckoView — كل تبويب يعمل في عملية أندرويد منفصلة. */
+class MainActivity : ComponentActivity() {
+    private val tabsRefresh = MutableStateFlow(0)
+
+    override fun onResume() {
+        super.onResume()
+        tabsRefresh.value++
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val ctx = this
+        val reconnectRequested = intent.getBooleanExtra("reconnect_vpn", false)
+        val vpnLauncher = registerForActivityResult(
+            ActivityResultContracts.StartActivityForResult()
+        ) { result ->
+            if (result.resultCode == RESULT_OK) VpnController.retryPending(ctx)
+        }
+        val onNeedPermission: (Intent) -> Unit = { vpnLauncher.launch(it) }
+        val openTab: (Int) -> Unit = { id ->
+            val cls = when (id) {
+                1 -> Tab1Activity::class.java
+                2 -> Tab2Activity::class.java
+                3 -> Tab3Activity::class.java
+                4 -> Tab4Activity::class.java
+                5 -> Tab5Activity::class.java
+                else -> Tab6Activity::class.java
+            }
+            startActivity(Intent(ctx, cls).putExtra("tab_id", id))
+        }
+
+        setContent {
+            MaterialTheme {
+                val scope = rememberCoroutineScope()
+                val tabsVersion by tabsRefresh.collectAsState()
+                val tabs = remember(tabsVersion) { TabStore.loadTabs(ctx) }
+                val torStatus by TorManager.status.collectAsState()
+                val torIps by TorManager.ipByPort.collectAsState()
+                val torError by TorManager.lastError.collectAsState()
+                var notice by remember { mutableStateOf("") }
+                var tabIps by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
+                var killSwitch by remember { mutableStateOf(UnderwaterState.read(ctx).killSwitch) }
+                var editingTab by remember { mutableStateOf<TabRecord?>(null) }
+                var creatingTab by remember { mutableStateOf(false) }
+                var deletingTab by remember { mutableStateOf<TabRecord?>(null) }
+                val vpnConnState = VpnController.state
+                val vpnServer = VpnController.server
+                val vpnIp = VpnController.publicIp
+                val vpnServers = VpnController.servers
+                val vpnServersLoading = VpnController.serversLoading
+                val vpnError = VpnController.lastError
+
+                val refreshTabs: () -> Unit = { tabsRefresh.value++ }
+                val checkTabIp: (TabRecord) -> Unit = { tab ->
+                    scope.launch(Dispatchers.IO) {
+                        val ip = IpCheck.fetchForTab(tab) ?: "—"
+                        withContext(Dispatchers.Main) { tabIps = tabIps + (tab.id to ip) }
+                    }
+                }
+
+                LaunchedEffect(Unit) {
+                    VpnController.loadServers(ctx)
+                    VpnController.refreshPublicIp()
+                }
+                LaunchedEffect(reconnectRequested) {
+                    if (!reconnectRequested) return@LaunchedEffect
+                    VpnController.loadServers(ctx)
+                    var waited = 0
+                    while (VpnController.servers.isEmpty() && waited < 60) {
+                        delay(1000)
+                        waited++
+                    }
+                    if (VpnController.servers.isNotEmpty()) {
+                        VpnController.connectBest(ctx, onNeedPermission)
+                        notice = "جارٍ إعادة الاتصال بأفضل خادم VPN…"
+                    } else {
+                        notice = "تعذّر جلب قائمة خوادم VPN — تحقق من الإنترنت ثم أعد المحاولة."
+                    }
+                }
+
+                Column(
+                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text("Underwater", style = MaterialTheme.typography.headlineMedium)
+                    Text(
+                        "متصفح على نواة فايرفوكس الحقيقية (GeckoView). كل تبويب بيئة " +
+                            "منفصلة: عملية أندرويد خاصة، ملف تعريف خاص، بروكسي خاص، " +
+                            "وبصمة خاصة فيه.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    if (notice.isNotEmpty()) {
+                        Text(notice, style = MaterialTheme.typography.bodyMedium)
+                    }
+
+                    // بطاقة VPN الكامل
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("VPN المتصفح كله", style = MaterialTheme.typography.titleMedium)
+                            val vpnLine = when (vpnConnState) {
+                                ConnectionState.CONNECTED -> "متصل عبر ${vpnServer?.displayName ?: ""}"
+                                ConnectionState.CONNECTING, ConnectionState.READYFORCONNECT -> "جارٍ الاتصال…"
+                                else -> "غير متصل"
+                            }
+                            Text(vpnLine, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "IP العام الحالي: ${vpnIp.ifEmpty { "—" }}",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            if (vpnServersLoading) Text("جارٍ جلب قائمة الخوادم…", style = MaterialTheme.typography.bodySmall)
+                            if (vpnError.isNotEmpty()) Text("آخر خطأ: $vpnError", style = MaterialTheme.typography.bodySmall)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = {
+                                        if (vpnServers.isEmpty()) {
+                                            VpnController.loadServers(ctx)
+                                            notice = "جارٍ جلب قائمة الخوادم — أعد الضغط بعد لحظات."
+                                        } else {
+                                            VpnController.connectBest(ctx, onNeedPermission)
+                                        }
+                                    },
+                                    enabled = vpnConnState != ConnectionState.CONNECTING
+                                ) { Text("اتصال") }
+                                OutlinedButton(
+                                    onClick = { VpnController.disconnect() },
+                                    enabled = vpnConnState == ConnectionState.CONNECTED ||
+                                        vpnConnState == ConnectionState.CONNECTING
+                                ) { Text("قطع") }
+                                OutlinedButton(
+                                    onClick = { VpnController.rotate(ctx, onNeedPermission) },
+                                    enabled = vpnServers.isNotEmpty()
+                                ) { Text("تدوير IP") }
+                            }
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Kill Switch (إيقاف التصفح عند انقطاع VPN)", style = MaterialTheme.typography.bodyMedium)
+                                Switch(
+                                    checked = killSwitch,
+                                    onCheckedChange = {
+                                        killSwitch = it
+                                        UnderwaterState.update(ctx) { s -> s.copy(killSwitch = it) }
+                                    }
+                                )
+                            }
+                            OutlinedButton(onClick = {
+                                startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
+                            }) { Text("فتح إعدادات VPN في النظام") }
+                            Text(
+                                "الـ Kill Switch الحقيقي في أندرويد هو خيار النظام " +
+                                    "«Always-on VPN + حظر الاتصالات بدون VPN» — فعّله من " +
+                                    "إعدادات النظام. ومفتاح التطبيق هنا يوقف واجهة التصفح " +
+                                    "ويعرض شاشة انقطاع إن سقط النفق فجأة، ولا يعود للاتصال " +
+                                    "المباشر بصمت أبداً.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+
+                    // بطاقة Tor
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Tor — IP مختلف لكل تبويب", style = MaterialTheme.typography.titleMedium)
+                            Text("حالة Tor: $torStatus", style = MaterialTheme.typography.bodyMedium)
+                            if (torError.isNotEmpty()) Text("آخر خطأ: $torError", style = MaterialTheme.typography.bodySmall)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = { TorManager.startTor(ctx) }) { Text("تشغيل Tor") }
+                                OutlinedButton(onClick = { TorManager.stopTor(ctx) }) { Text("إيقاف Tor") }
+                                OutlinedButton(onClick = { TorManager.testSocksPorts(scope) }) { Text("اختبر المنافذ") }
+                            }
+                            torIps.entries.sortedBy { it.key }.forEach { (port, ip) ->
+                                Text("المنفذ $port: $ip", style = MaterialTheme.typography.bodySmall)
+                            }
+                            Text(
+                                "الاتصال الأول بـ Tor يستغرق 30–60 ثانية. ومواقع كثيرة " +
+                                    "(منها Cloudflare) تحجب مخارج Tor أو تتحداها — فإن فشل " +
+                                    "تحميل صفحة ما فهذا متوقع من Tor نفسه.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+
+                    // التبويبات
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "التبويبات (${tabs.size}/$MAX_TABS)",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Button(
+                            onClick = { creatingTab = true },
+                            enabled = tabs.size < MAX_TABS
+                        ) { Text("تبويب جديد") }
+                    }
+                    tabs.forEach { tab ->
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(
+                                    Modifier.fillMaxWidth().height(6.dp)
+                                        .background(Color(tab.color))
+                                )
+                                Text(tab.title, style = MaterialTheme.typography.titleMedium)
+                                Text(tab.url, style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    "الوضع: ${proxyModeLabel(tab.proxyMode)}" +
+                                        if (tab.proxyMode == ProxyMode.TOR) " (المنفذ ${tabTorPort(tab.id)})" else "" +
+                                        " • IP: ${tabIps[tab.id] ?: "—"}",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                if (tab.socksUser.isNotBlank()) {
+                                    Text(
+                                        "تنبيه: بيانات SOCKS محفوظة لكن Gecko لا يدعم مصادقة " +
+                                            "SOCKS5 — لن تُستخدم في v1.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFFB26A00)
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(onClick = { openTab(tab.id) }) { Text("فتح") }
+                                    OutlinedButton(onClick = { checkTabIp(tab) }) { Text("فحص IP") }
+                                    OutlinedButton(onClick = { editingTab = tab }) { Text("تعديل") }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = {
+                                        val nid = TabStore.nextFreeId(ctx)
+                                        if (nid == null) {
+                                            notice = "وصلت للحد الأقصى: $MAX_TABS تبويبات."
+                                        } else {
+                                            val copy = tab.copy(
+                                                id = nid,
+                                                title = tab.title + " (نسخة)",
+                                                color = TAB_COLORS[(nid - 1) % TAB_COLORS.size]
+                                            )
+                                            TabStore.update(ctx, copy)
+                                            refreshTabs()
+                                        }
+                                    }) { Text("نسخ") }
+                                    OutlinedButton(onClick = {
+                                        TabStore.deleteProfile(ctx, tab.id)
+                                        notice = "تم مسح بيانات التبويب ${tab.id} (كوكيز وتخزين وملف التعريف)."
+                                    }) { Text("مسح بيانات التبويب") }
+                                    OutlinedButton(onClick = { deletingTab = tab }) { Text("حذف") }
+                                }
+                            }
+                        }
+                    }
+
+                    Text(
+                        "حدود صادقة في v1: حد أقصى 6 تبويبات (كل تبويب محرك GeckoView " +
+                            "كامل في عملية منفصلة فيستهلك ذاكرة كبيرة). الـ VPN نفق واحد " +
+                            "للمتصفح كله — IP مختلف لكل تبويب في نفس اللحظة يأتي فقط " +
+                            "من Tor أو من SOCKS5 خاص بكل تبويب. مصادقة SOCKS5 (اسم " +
+                            "مستخدم وكلمة مرور) غير مدعومة في Gecko — تُحفظ ولا تُستخدم. " +
+                            "البروكسيات العامة المجانية غير آمنة للجلسات المسجّلة — " +
+                            "استخدمها للصفحات العامة فقط. تعدد عمليات GeckoView غير " +
+                            "مدعوم رسمياً من Mozilla وقد يكون غير مستقر على بعض الأجهزة.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+
+                if (editingTab != null) {
+                    TabEditDialog(
+                        tab = editingTab!!,
+                        onDismiss = { editingTab = null },
+                        onSave = { updated ->
+                            TabStore.update(ctx, updated)
+                            editingTab = null
+                            refreshTabs()
+                        }
+                    )
+                }
+                if (creatingTab) {
+                    val nid = TabStore.nextFreeId(ctx) ?: 1
+                    TabEditDialog(
+                        tab = TabRecord(
+                            id = nid, title = "التبويب $nid", url = "https://duckduckgo.com",
+                            proxyMode = ProxyMode.TOR, socksHost = "", socksPort = 1080,
+                            socksUser = "", socksPass = "", uaProfile = "android",
+                            language = "ar", resistFingerprinting = true,
+                            trackingProtection = true, color = TAB_COLORS[(nid - 1) % TAB_COLORS.size]
+                        ),
+                        isNew = true,
+                        onDismiss = { creatingTab = false },
+                        onSave = { created ->
+                            TabStore.update(ctx, created)
+                            creatingTab = false
+                            refreshTabs()
+                            openTab(created.id)
+                        }
+                    )
+                }
+                if (deletingTab != null) {
+                    AlertDialog(
+                        onDismissRequest = { deletingTab = null },
+                        title = { Text("حذف التبويب؟") },
+                        text = { Text("سيُحذف التبويب «${deletingTab!!.title}» مع كل بياناته (كوكيز وتخزين وملف تعريف).") },
+                        confirmButton = {
+                            Button(onClick = {
+                                TabStore.remove(ctx, deletingTab!!.id)
+                                deletingTab = null
+                                refreshTabs()
+                            }) { Text("حذف") }
+                        },
+                        dismissButton = {
+                            OutlinedButton(onClick = { deletingTab = null }) { Text("إلغاء") }
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** حوار تعديل/إنشاء تبويب: الوضع والبروكسي والبصمة واللغة. */
+@androidx.compose.runtime.Composable
+fun TabEditDialog(
+    tab: TabRecord,
+    isNew: Boolean = false,
+    onDismiss: () -> Unit,
+    onSave: (TabRecord) -> Unit
+) {
+    var title by remember(tab.id) { mutableStateOf(tab.title) }
+    var url by remember(tab.id) { mutableStateOf(tab.url) }
+    var mode by remember(tab.id) { mutableStateOf(tab.proxyMode) }
+    var socksHost by remember(tab.id) { mutableStateOf(tab.socksHost) }
+    var socksPortText by remember(tab.id) { mutableStateOf(tab.socksPort.toString()) }
+    var socksUser by remember(tab.id) { mutableStateOf(tab.socksUser) }
+    var socksPass by remember(tab.id) { mutableStateOf(tab.socksPass) }
+    var uaProfile by remember(tab.id) { mutableStateOf(tab.uaProfile) }
+    var language by remember(tab.id) { mutableStateOf(tab.language) }
+    var resistFp by remember(tab.id) { mutableStateOf(tab.resistFingerprinting) }
+    var tracking by remember(tab.id) { mutableStateOf(tab.trackingProtection) }
+    var error by remember(tab.id) { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (isNew) "تبويب جديد" else "تعديل التبويب") },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = title, onValueChange = { title = it },
+                    label = { Text("الاسم") }, modifier = Modifier.fillMaxWidth(), singleLine = true
+                )
+                OutlinedTextField(
+                    value = url, onValueChange = { url = it },
+                    label = { Text("الرابط") }, modifier = Modifier.fillMaxWidth(), singleLine = true
+                )
+                Text("وضع البروكسي", style = MaterialTheme.typography.titleSmall)
+                ProxyMode.values().forEach { m ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = mode == m, onClick = { mode = m })
+                        Text(proxyModeLabel(m))
+                    }
+                }
+                if (mode == ProxyMode.SOCKS5) {
+                    OutlinedTextField(
+                        value = socksHost, onValueChange = { socksHost = it },
+                        label = { Text("مضيف SOCKS5 (مثال: 203.0.113.10)") },
+                        modifier = Modifier.fillMaxWidth(), singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = socksPortText, onValueChange = { socksPortText = it },
+                        label = { Text("المنفذ") },
+                        modifier = Modifier.fillMaxWidth(), singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = socksUser, onValueChange = { socksUser = it },
+                        label = { Text("اسم المستخدم (اختياري)") },
+                        modifier = Modifier.fillMaxWidth(), singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = socksPass, onValueChange = { socksPass = it },
+                        label = { Text("كلمة المرور (اختياري)") },
+                        modifier = Modifier.fillMaxWidth(), singleLine = true
+                    )
+                    Text(
+                        "تحذير: البروكسيات العامة المجانية غير آمنة للجلسات " +
+                            "المسجّلة — استخدمها للصفحات العامة فقط.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                if (socksUser.isNotBlank()) {
+                    Text(
+                        "تنبيه صادق: Gecko لا يدعم مصادقة SOCKS5 — اسم المستخدم " +
+                            "وكلمة المرور سيُحفظان لكنهما لن يُستخدما في v1.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFB26A00)
+                    )
+                }
+                Text("بصمة وكيل المستخدم", style = MaterialTheme.typography.titleSmall)
+                listOf("android" to "فايرفوكس أندرويد", "desktop" to "فايرفوكس سطح مكتب", "variant" to "أندرويد متنوع").forEach { (v, label) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = uaProfile == v, onClick = { uaProfile = v })
+                        Text(label)
+                    }
+                }
+                Text("اللغة", style = MaterialTheme.typography.titleSmall)
+                listOf("ar" to "العربية", "en" to "English").forEach { (v, label) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = language == v, onClick = { language = v })
+                        Text(label)
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = resistFp, onCheckedChange = { resistFp = it })
+                    Text("مقاومة البصمة (privacy.resistFingerprinting)")
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = tracking, onCheckedChange = { tracking = it })
+                    Text("حماية من التتبع")
+                }
+                if (error.isNotEmpty()) Text(error, color = Color(0xFFC62828))
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                val port = socksPortText.toIntOrNull()
+                if (mode == ProxyMode.SOCKS5 && (socksHost.isBlank() || port == null || port !in 1..65535)) {
+                    error = "أدخل مضيف SOCKS5 ومنفذاً صحيحاً (1–65535)."
+                    return@Button
+                }
+                onSave(
+                    tab.copy(
+                        title = title.ifBlank { "التبويب ${tab.id}" },
+                        url = normalizeUrl(url),
+                        proxyMode = mode,
+                        socksHost = socksHost.trim(),
+                        socksPort = port ?: 1080,
+                        socksUser = socksUser,
+                        socksPass = socksPass,
+                        uaProfile = uaProfile,
+                        language = language,
+                        resistFingerprinting = resistFp,
+                        trackingProtection = tracking
+                    )
+                )
+            }) { Text("حفظ") }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = onDismiss) { Text("إلغاء") }
+        }
+    )
+}
