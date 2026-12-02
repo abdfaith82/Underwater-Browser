@@ -3,7 +3,6 @@ package com.abd.underwater
 import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
-import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -69,7 +68,7 @@ fun SettingsSystemRow(
             Text(subtitle, style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = {
                 runCatching {
-                    ctx.startActivity(Intent(Settings.ACTION_AUTOFILL_SETTINGS))
+                    ctx.startActivity(Intent(AUTOFILL_SETTINGS_ACTION))
                 }
             }) { Text("فتح إعدادات الملء التلقائي في النظام") }
         }

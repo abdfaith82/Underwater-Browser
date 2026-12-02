@@ -8,7 +8,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
-import android.provider.Settings
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -331,7 +330,11 @@ open class TabActivity : ComponentActivity() {
                     } else {
                         s.finder.setDisplayFlags(GeckoSession.FINDER_DISPLAY_HIGHLIGHT_ALL)
                         runCatching {
-                            s.finder.find(findQuery, flags).then({ res ->
+                            // accept(Consumer) لا getOrAccept: onValue
+                            // في OnValueListener تعيد GeckoResult (تسلسل)،
+                            // أما Consumer فيقبل Unit — لذلك accept
+                            // لا then (كان then يفشل في استدلال النوع).
+                            s.finder.find(findQuery, flags).accept({ res ->
                                 if (res == null || !res.found) {
                                     findStatus = "لا نتائج لـ «$findQuery»"
                                 } else {
@@ -650,7 +653,7 @@ open class TabActivity : ComponentActivity() {
                                         OutlinedButton(onClick = { openManagerScreen("downloads") }) { Text("التنزيلات") }
                                         OutlinedButton(onClick = {
                                             runCatching {
-                                                startActivity(Intent(Settings.ACTION_AUTOFILL_SETTINGS))
+                                                startActivity(Intent(AUTOFILL_SETTINGS_ACTION))
                                             }
                                             showMenu = false
                                         }) { Text("كلمات المرور") }

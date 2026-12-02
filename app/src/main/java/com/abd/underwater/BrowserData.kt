@@ -259,6 +259,15 @@ fun mimeTypeForName(name: String): String {
         ?: "application/octet-stream"
 }
 
+/**
+ * إجراء شاشة الملء التلقائي في النظام كسلسلة نصية خام.
+ * الثابت Settings.ACTION_AUTOFILL_SETTINGS مخفي (@hide) في
+ * AOSP فلا يراه مترجم SDK العام — والسلسلة نفسها
+ * "android.settings.AUTOFILL_SETTINGS" هي الإجراء الذي
+ * يعالجه تطبيق إعدادات النظام.
+ */
+internal const val AUTOFILL_SETTINGS_ACTION = "android.settings.AUTOFILL_SETTINGS"
+
 /** تنسيق بشري للحجم. */
 fun formatBytes(size: Long): String {
     if (size < 0) return "—"
