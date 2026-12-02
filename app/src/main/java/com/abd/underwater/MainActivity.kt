@@ -82,7 +82,7 @@ class MainActivity : ComponentActivity() {
             MaterialTheme {
                 val scope = rememberCoroutineScope()
                 val tabsVersion by tabsRefresh.collectAsState()
-                val tabs = remember(tabsVersion) { TabStore.loadTabs(ctx) }
+                val tabs = remember(tabsVersion) { TabStore.load(ctx) }
                 val torStatus by TorManager.status.collectAsState()
                 val torIps by TorManager.ipByPort.collectAsState()
                 val torError by TorManager.lastError.collectAsState()
