@@ -7,6 +7,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +22,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
@@ -140,9 +144,9 @@ class MainActivity : ComponentActivity() {
                 "light" -> false
                 else -> isSystemInDarkTheme()
             }
-            MaterialTheme(
-                colorScheme = if (darkTheme) darkColorScheme() else lightColorScheme(),
-                typography = scaledTypography(appSettings.textScaleFactor())
+            FirefoxTheme(
+                darkTheme = darkTheme,
+                textScale = appSettings.textScaleFactor()
             ) {
                 val scope = rememberCoroutineScope()
                 val tabsVersion by tabsRefresh.collectAsState()
@@ -154,6 +158,9 @@ class MainActivity : ComponentActivity() {
                 var tabIps by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
                 // v1.3: بحث في نظرة التبويبات (بالعنوان أو الرابط).
                 var tabQuery by remember { mutableStateOf("") }
+                // v1.4: تبديل شبكة/قائمة في نظرة التبويبات + طي قسم VPN و Tor.
+                var gridMode by remember { mutableStateOf(true) }
+                var vpnTorExpanded by remember { mutableStateOf(true) }
                 // v1.2: آخر انهيار مسجّل محلياً (إن وجد) حتى يصوّره
                 // المستخدم ويرسله بدل وصف الانهيار من الذاكرة.
                 var lastCrash by remember(tabsVersion) { mutableStateOf(CrashLog.readLast(ctx)) }
@@ -161,7 +168,8 @@ class MainActivity : ComponentActivity() {
                 var rotatePro by remember { mutableStateOf(UnderwaterState.read(ctx).rotateProOnOpen) }
                 var showFirefoxOptions by remember { mutableStateOf(false) }
                 var editingTab by remember { mutableStateOf<TabRecord?>(null) }
-                var creatingTab by remember { mutableStateOf(false) }
+                // v1.4: زر + داخل التبويب يفتح المدير مع حوار تبويب جديد.
+                var creatingTab by remember { mutableStateOf(intent.getBooleanExtra("create_tab", false)) }
                 var deletingTab by remember { mutableStateOf<TabRecord?>(null) }
                 val vpnConnState = VpnController.state
                 val vpnServer = VpnController.server
@@ -297,15 +305,59 @@ class MainActivity : ComponentActivity() {
                 } else if (managerScreen == "downloads") {
                     DownloadsScreen(ctx = ctx, onBack = { managerScreen = null })
                 } else {
+                Column(Modifier.fillMaxSize()) {
                 Column(
-                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                    Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text("Underwater", style = MaterialTheme.typography.headlineMedium)
+                    // v1.4: شريط علوي بأسلوب فايرفوكس — مؤشر خاص، عدّاد
+                    // التبويبات في مربع مستدير، تبديل شبكة/قائمة،
+                    // وأيقونة مجموعات (تعرض ملاحظة صادقة فقط).
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (FirefoxOptions.load(ctx).privateMode) {
+                                Text(
+                                    "◑ خاص",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Color.White,
+                                    modifier = Modifier.background(
+                                        FirefoxColors.FirefoxPurple,
+                                        RoundedCornerShape(8.dp)
+                                    ).padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                            Text(
+                                "${tabs.size}/$MAX_TABS",
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.background(
+                                    MaterialTheme.colorScheme.surfaceVariant,
+                                    RoundedCornerShape(8.dp)
+                                ).padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            OutlinedButton(onClick = { gridMode = !gridMode }) {
+                                Text(if (gridMode) "☰" else "▦")
+                            }
+                            OutlinedButton(onClick = {
+                                notice = "مجموعات التبويبات غير متوفرة بعد في Underwater."
+                            }) { Text("❐") }
+                        }
+                    }
                     Text(
-                        "متصفح على نواة فايرفوكس الحقيقية (GeckoView). كل تبويب بيئة " +
-                            "منفصلة: عملية أندرويد خاصة، ملف تعريف خاص، بروكسي خاص، " +
-                            "وبصمة خاصة فيه.",
+                        "Underwater — متصفح على نواة فايرفوكس الحقيقية (GeckoView). " +
+                            "كل تبويب بيئة منفصلة: عملية خاصة، ملف تعريف خاص، " +
+                            "بروكسي خاص، وبصمة خاصة فيه.",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     if (notice.isNotEmpty()) {
@@ -330,6 +382,16 @@ class MainActivity : ComponentActivity() {
                         Text("خيارات فايرفوكس")
                     }
 
+                    // v1.4: قسم VPN و Tor قابل للطي (افتراضياً مفتوح).
+                    Row(
+                        Modifier.fillMaxWidth().clickable { vpnTorExpanded = !vpnTorExpanded },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("VPN و Tor", style = MaterialTheme.typography.titleMedium)
+                        Text(if (vpnTorExpanded) "▲" else "▼", style = MaterialTheme.typography.titleMedium)
+                    }
+                    if (vpnTorExpanded) {
                     // بطاقة VPN الكامل
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -438,6 +500,7 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     }
+                    }
 
                     // v1.3: نظرة التبويبات — شبكة بعمودين بأسلوب
                     // فايرفوكس: بطاقة لكل تبويب (عنوان + رابط +
@@ -453,37 +516,24 @@ class MainActivity : ComponentActivity() {
                             tab.title.contains(tabQuery, ignoreCase = true) ||
                             tab.url.contains(tabQuery, ignoreCase = true)
                     }
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "التبويبات (${tabs.size}/$MAX_TABS)",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Button(
-                            onClick = { creatingTab = true },
-                            enabled = tabs.size < MAX_TABS
-                        ) { Text("+ تبويب جديد") }
-                    }
-                    OutlinedTextField(
-                        value = tabQuery,
-                        onValueChange = { tabQuery = it },
-                        label = { Text("بحث في التبويبات (بالعنوان أو الرابط)") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
+                    // v1.4: عنوان القسم فقط — العدّاد في الشريط العلوي،
+                    // والبحث وزر + في الشريط السفلي الثابت أسفل الشاشة.
+                    Text("التبويبات", style = MaterialTheme.typography.titleMedium)
                     if (shownTabs.isEmpty() && tabQuery.isNotBlank()) {
                         Text("لا توجد تبويبات مطابقة للبحث.", style = MaterialTheme.typography.bodyMedium)
                     }
-                    shownTabs.chunked(2).forEach { rowTabs ->
+                    shownTabs.chunked(if (gridMode) 2 else 1).forEach { rowTabs ->
                         Row(
                             Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             rowTabs.forEach { tab ->
-                                Card(Modifier.weight(1f)) {
+                                Card(
+                                        Modifier.weight(1f),
+                                        colors = CardDefaults.cardColors(
+                                            containerColor = MaterialTheme.colorScheme.surface
+                                        )
+                                    ) {
                                     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Box(
                                             Modifier.fillMaxWidth().height(6.dp)
@@ -562,7 +612,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             }
-                            if (rowTabs.size == 1) Box(Modifier.weight(1f))
+                            if (gridMode && rowTabs.size == 1) Box(Modifier.weight(1f))
                         }
                     }
 
@@ -586,6 +636,33 @@ class MainActivity : ComponentActivity() {
                             "ملخصات صفحات — انظر أسفل شاشة الإعدادات.",
                         style = MaterialTheme.typography.bodySmall
                     )
+                }
+                // v1.4: شريط سفلي ثابت بأسلوب فايرفوكس — حبة بحث
+                // على اليسار وزر + بلون لافندر على اليمين.
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = tabQuery,
+                        onValueChange = { tabQuery = it },
+                        placeholder = { Text("بحث في التبويبات") },
+                        leadingIcon = { Text("⌕") },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        shape = RoundedCornerShape(24.dp)
+                    )
+                    Button(
+                        onClick = { creatingTab = true },
+                        enabled = tabs.size < MAX_TABS,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = FirefoxColors.FirefoxPurple,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(16.dp)
+                    ) { Text("+", style = MaterialTheme.typography.titleLarge) }
+                }
                 }
                 }
 

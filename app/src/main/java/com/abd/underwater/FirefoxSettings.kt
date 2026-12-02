@@ -11,10 +11,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -59,19 +62,22 @@ fun SettingsSystemRow(
     subtitle: String,
     ctx: Context
 ) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(
-            Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall)
-            OutlinedButton(onClick = {
-                runCatching {
-                    ctx.startActivity(Intent(AUTOFILL_SETTINGS_ACTION))
-                }
-            }) { Text("فتح إعدادات الملء التلقائي في النظام") }
-        }
+    // v1.4: صف عادي بعنوان + وصف رمادي (بلا بطاقة) بأسلوب فايرفوكس.
+    Column(
+        Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        Text(
+            subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        OutlinedButton(onClick = {
+            runCatching {
+                ctx.startActivity(Intent(AUTOFILL_SETTINGS_ACTION))
+            }
+        }) { Text("فتح إعدادات الملء التلقائي في النظام") }
     }
 }
 
@@ -91,17 +97,39 @@ fun FirefoxSettingsScreen(
     onSaved: (AppSettings) -> Unit
 ) {
     var settings by remember { mutableStateOf(AppSettings.load(ctx)) }
+    // v1.4: بحث يصفّي صفوف الإعدادات بالنص (مطابقة بالعنوان/الوصف).
+    var settingsQuery by remember { mutableStateOf("") }
+    var settingsSearchOpen by remember { mutableStateOf(false) }
+    val showSection: (String) -> Boolean = { keys ->
+        settingsQuery.isBlank() ||
+            keys.split("|").any { it.contains(settingsQuery, ignoreCase = true) }
+    }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("الإعدادات", style = MaterialTheme.typography.headlineMedium)
-            OutlinedButton(onClick = onBack) { Text("رجوع") }
+            OutlinedButton(onClick = onBack) { Text("←") }
+            Text(
+                "الإعدادات",
+                style = MaterialTheme.typography.headlineMedium,
+                modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+            )
+            OutlinedButton(onClick = { settingsSearchOpen = !settingsSearchOpen }) { Text("⌕") }
+        }
+        if (settingsSearchOpen) {
+            OutlinedTextField(
+                value = settingsQuery,
+                onValueChange = { settingsQuery = it },
+                placeholder = { Text("بحث في الإعدادات") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                shape = RoundedCornerShape(24.dp)
+            )
         }
         Text(
             "حساب: لا يوجد حساب فايرفوكس في Underwater — لا مزامنة " +
@@ -109,6 +137,7 @@ fun FirefoxSettingsScreen(
             style = MaterialTheme.typography.bodySmall
         )
 
+        if (showSection("عام|الصفحة الرئيسية|محرك البحث|Google|DuckDuckGo|Bing")) {
         Text("عام", style = MaterialTheme.typography.titleMedium)
         Text("الصفحة الرئيسية عند تشغيل التطبيق", style = MaterialTheme.typography.titleSmall)
         SettingsRadioRow(
@@ -133,6 +162,9 @@ fun FirefoxSettingsScreen(
             settings.searchEngine == "bing"
         ) { settings = settings.copy(searchEngine = "bing") }
 
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        }
+        if (showSection("التبويبات|إغلاق")) {
         Text("التبويبات", style = MaterialTheme.typography.titleMedium)
         SettingsRadioRow(
             "إغلاق التبويبات يدوياً",
@@ -143,6 +175,9 @@ fun FirefoxSettingsScreen(
             settings.closeTabsOnExit
         ) { settings = settings.copy(closeTabsOnExit = true) }
 
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        }
+        if (showSection("الصفحة الرئيسية|آخر تبويب")) {
         Text("الصفحة الرئيسية", style = MaterialTheme.typography.titleMedium)
         Text(
             "نفس إعداد «عام» أعلاه — يعرضه فايرفوكس في المكانين " +
@@ -158,6 +193,9 @@ fun FirefoxSettingsScreen(
             settings.homepage == "last-tab"
         ) { settings = settings.copy(homepage = "last-tab") }
 
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        }
+        if (showSection("التخصيص|المظهر|فاتح|داكن|النظام")) {
         Text("التخصيص", style = MaterialTheme.typography.titleMedium)
         Text("المظهر", style = MaterialTheme.typography.titleSmall)
         SettingsRadioRow(
@@ -173,6 +211,9 @@ fun FirefoxSettingsScreen(
             settings.theme == "dark"
         ) { settings = settings.copy(theme = "dark") }
 
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        }
+        if (showSection("كلمات المرور")) {
         Text("كلمات المرور", style = MaterialTheme.typography.titleMedium)
         SettingsSystemRow(
             "كلمات المرور",
@@ -182,6 +223,9 @@ fun FirefoxSettingsScreen(
             ctx
         )
 
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        }
+        if (showSection("الملء التلقائي")) {
         Text("الملء التلقائي", style = MaterialTheme.typography.titleMedium)
         SettingsSystemRow(
             "الملء التلقائي",
@@ -190,6 +234,9 @@ fun FirefoxSettingsScreen(
             ctx
         )
 
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        }
+        if (showSection("إمكانية الوصول|حجم النص")) {
         Text("إمكانية الوصول", style = MaterialTheme.typography.titleMedium)
         Text(
             "حجم النص (لواجهة مدير التبويبات فقط — لا يتحكم " +
@@ -209,6 +256,9 @@ fun FirefoxSettingsScreen(
             settings.textSize == "large"
         ) { settings = settings.copy(textSize = "large") }
 
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        }
+        if (showSection("اللغة|العربية|English")) {
         Text("اللغة", style = MaterialTheme.typography.titleMedium)
         Text(
             "اللغة الافتراضية للتبويبات الجديدة (تُطبَّق على " +
@@ -223,6 +273,9 @@ fun FirefoxSettingsScreen(
             "English",
             settings.defaultLanguage == "en"
         ) { settings = settings.copy(defaultLanguage = "en") }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        }
 
         Button(
             onClick = {

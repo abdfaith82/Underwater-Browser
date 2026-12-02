@@ -391,3 +391,64 @@ with its own YAML config (different proxy) and its own `--profile`.
   manager recreation.
 - Text size in Settings applies to the manager UI only; GeckoView
   exposes no web-page text zoom from here.
+
+
+## What changed in v1.4 (Firefox theme + interface arrangement)
+
+Reference: Abd's 3 screenshots of real Firefox Android (tab grid,
+bottom menu sheet, Settings screen) — the arrangement follows them.
+
+- **Firefox theme (`FirefoxTheme.kt`):** real Firefox Android
+  palettes, wired to the existing v1.3 theme setting (system /
+  light / dark), so Customize now changes the whole app.
+  Light: background #F9F9FB, surface #FFFFFF, on-surface #15141A,
+  secondary text #5B5B66, divider #E0E0E6. Dark: background
+  #2B2A33, surface #42414D, on-surface #FBFBFE, secondary #CFCFD8,
+  divider #52525E. Accents: Firefox blue #0060DF, Firefox purple
+  #9059FF (the + button / professional badge), success #2E7D32,
+  warning #B26A00. Shapes: cards 16dp, pills full-round, sheet
+  top corners 24dp. Typography: titles 16sp medium, body 14sp.
+- **Tab toolbar (one pill row):** shield + address pill (Go on the
+  keyboard) + ★ bookmark + "+" (opens the manager with the new-tab
+  dialog) + tab-count badge n/6 + ⋮. Back/Forward/Refresh moved
+  into the menu sheet; a status line below keeps proxy mode, IP,
+  fingerprint, "إعادة تشغيل" and "فحص IP".
+- **Manager top bar:** private-mode indicator (only when global
+  private mode is on), tab-count badge n/6 in a rounded square,
+  grid/list toggle, groups icon — tapping groups shows the honest
+  note "مجموعات التبويبات غير متوفرة بعد" (no fake groups).
+  Bottom bar (fixed): search pill on the left, lavender + button
+  on the right. VPN + Tor cards sit above the grid in a collapsible
+  "VPN و Tor" section (default expanded).
+- **Menu sheet (exact Firefox order):** Back / Forward / Share /
+  Refresh (icon over label) → VPN (globe, Off/مفعّل pill + chevron)
+  → Bookmark page → Find in page → Desktop site (pill) →
+  Extensions (subtitle "جرّب إضافة موصى بها", expandable) → tiles
+  History / Bookmarks / Downloads / Passwords → More (expandable,
+  holds the honest notes) → Settings. No account row (Underwater
+  has no Firefox account). Drag handle on top, rounded top corners.
+- **Settings screen:** back arrow + "الإعدادات" + search icon that
+  filters the rows by text; rows with title + grey subtitle, thin
+  dividers, generous spacing; exact Firefox order (General, Search,
+  Tabs, Homepage, Customize, Passwords, Autofill, Accessibility,
+  Language). Translations + Page summaries stay omitted (see below).
+
+## Honest limits added in v1.4
+
+- Tab groups: the icon is present but shows a note — groups are
+  not implemented (no fake groups UI).
+- Tab cards are still not live screenshots (stated in v1.3).
+- No account row anywhere (no Firefox account / Sync).
+- Translations + Page summaries stay omitted: Firefox-app AI
+  features, not engine features.
+
+## ما تغيّر في v1.4 (ثيم فايرفوكس وترتيب الواجهات)
+
+- ثيم فايرفوكس الحقيقي (فاتح #F9F9FB / داكن #2B2A33، أزرق
+  #0060DF، بنفسجي #9059FF) مربوط بخيار المظهر الموجود — يغيّر
+  التطبيق كله.
+- شريط تبويب واحد: درع + حبة عنوان + نجمة + زر + عدّاد + ⋮.
+- شريط مدير علوي (خاص، عدّاد، شبكة/قائمة، مجموعات بملاحظة
+  صادقة) وشريط سفلي ثابت (بحث + زر + لافندر).
+- قائمة ⋮ بنفس ترتيب فايرفوكس تماماً، وشاشة إعدادات ببحث
+  يصفّي الصفوف وترتيب فايرفوكس نفسه.

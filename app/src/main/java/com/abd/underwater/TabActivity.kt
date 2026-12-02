@@ -12,6 +12,11 @@ import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,8 +29,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -37,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.Dispatchers
@@ -93,6 +101,8 @@ open class TabActivity : ComponentActivity() {
             finish()
             return
         }
+        // v1.4: ثيم فايرفوكس (فاتح/داكن/نظام) — يُقرأ من إعدادات التطبيق.
+        val appSettings = AppSettings.load(ctx)
 
         // 1) خيارات فايرفوكس العامة؛ الوضع الاحترافي يفرض كل حماية.
         // الحماية تجميعية: مفتاح التبويب نفسه (من حوار التعديل) يضيف
@@ -127,7 +137,12 @@ open class TabActivity : ComponentActivity() {
             Log.e("Underwater", "GeckoRuntime create failed for tab $tabId", err)
             CrashLog.record(ctx, "engine-create-failed", err)
             setContent {
-                MaterialTheme {
+                val darkTheme = when (appSettings.theme) {
+                    "dark" -> true
+                    "light" -> false
+                    else -> isSystemInDarkTheme()
+                }
+                FirefoxTheme(darkTheme = darkTheme, textScale = 1f) {
                     Column(
                         Modifier.fillMaxSize().padding(24.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -287,7 +302,12 @@ open class TabActivity : ComponentActivity() {
         s.loadUri(tab.url)
 
         setContent {
-            MaterialTheme {
+            val darkTheme = when (appSettings.theme) {
+                "dark" -> true
+                "light" -> false
+                else -> isSystemInDarkTheme()
+            }
+            FirefoxTheme(darkTheme = darkTheme, textScale = 1f) {
                 var addressText by remember { mutableStateOf(tab.url) }
                 var tabIp by remember { mutableStateOf("…") }
                 var shared by remember { mutableStateOf(UnderwaterState.read(ctx)) }
@@ -300,10 +320,29 @@ open class TabActivity : ComponentActivity() {
                 var desktopMode by remember { mutableStateOf(tab.uaProfile == "desktop") }
                 var bookmarkNotice by remember { mutableStateOf("") }
                 var extCount by remember { mutableStateOf(-1) }
+                // v1.4: فتح/طي صفّي "الإضافات" و"المزيد" في القائمة.
+                var extExpanded by remember { mutableStateOf(false) }
+                var moreExpanded by remember { mutableStateOf(false) }
                 val goToUrl: (String) -> Unit = { raw ->
                     val target = normalizeUrl(raw, AppSettings.load(ctx).searchEngine)
                     addressText = target
                     s.loadUri(target)
+                }
+                // v1.4: إعادة التشغيل وفحص IP كدالتين — تُستخدمان من
+                // شريط الحالة ومن قائمة ⋮ (لا نسختين من المنطق).
+                val restartTab: () -> Unit = {
+                    startActivity(
+                        Intent(ctx, MainActivity::class.java)
+                            .putExtra("reopen_tab_id", tabId)
+                    )
+                    android.os.Process.killProcess(android.os.Process.myPid())
+                }
+                val checkIpNow: () -> Unit = {
+                    tabIp = "…"
+                    Thread {
+                        val ip = IpCheck.fetchForTab(tab) ?: "—"
+                        runOnUiThread { tabIp = ip }
+                    }.start()
                 }
                 // عدد الإضافات المثبتة من وحدة تحكم الإضافات
                 // الحقيقية (WebExtensionController.list — تم
@@ -396,59 +435,64 @@ open class TabActivity : ComponentActivity() {
                 }
                 Box(Modifier.fillMaxSize()) {
                     Column(Modifier.fillMaxSize()) {
+                        // v1.4: شريط علوي واحد بأسلوب فايرفوكس — درع +
+                        // حبة عنوان (زر Go في لوحة المفاتيح) + نجمة
+                        // الحفظ + زر + لتبويب جديد + عدّاد التبويبات +
+                        // قائمة ⋮. أزرار الرجوع/التقدم/التحديث انتقلت
+                        // إلى قائمة ⋮. زر "التبويبات" السابق أُزيل من
+                        // الشريط — الرجوع للمدير بزر رجوع النظام.
                         Row(
-                            Modifier.fillMaxWidth().padding(8.dp),
+                            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            OutlinedButton(onClick = { finish() }) { Text("التبويبات") }
-                            OutlinedButton(onClick = {
-                                // إعادة تشغيل التبويب في عملية جديدة حتى
-                                // تُطبَّق خيارات فايرفوكس (تُقرأ عند إنشاء
-                                // المحرك فقط): نفتح المدير ثم نقتل هذه
-                                // العملية — والمدير يعيد فتح التبويب.
-                                startActivity(
-                                    Intent(ctx, MainActivity::class.java)
-                                        .putExtra("reopen_tab_id", tabId)
-                                )
-                                android.os.Process.killProcess(android.os.Process.myPid())
-                            }) { Text("إعادة تشغيل") }
-                            OutlinedButton(onClick = { showMenu = true }) { Text("⋮") }
+                            Text("◈", style = MaterialTheme.typography.titleMedium)
                             OutlinedTextField(
                                 value = addressText,
                                 onValueChange = { addressText = it },
                                 modifier = Modifier.weight(1f),
-                                singleLine = true
+                                singleLine = true,
+                                shape = RoundedCornerShape(24.dp),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                                keyboardActions = KeyboardActions(onGo = { goToUrl(addressText) })
                             )
-                            Button(onClick = { goToUrl(addressText) }) { Text("اذهب") }
+                            OutlinedButton(onClick = {
+                                val added = BookmarkStore.add(ctx, currentTitle, currentUrl)
+                                bookmarkNotice = if (added) "تم حفظ الصفحة في الإشارات."
+                                else "الصفحة محفوظة مسبقاً في الإشارات."
+                            }) { Text("★") }
+                            OutlinedButton(onClick = {
+                                startActivity(
+                                    Intent(ctx, MainActivity::class.java)
+                                        .putExtra("create_tab", true)
+                                        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                                )
+                                finish()
+                            }) { Text("+") }
+                            Text(
+                                "${TabStore.load(ctx).size}/$MAX_TABS",
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.background(
+                                    MaterialTheme.colorScheme.surfaceVariant,
+                                    RoundedCornerShape(8.dp)
+                                ).padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                            OutlinedButton(onClick = { showMenu = true }) { Text("⋮") }
                         }
                         Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            OutlinedButton(
-                                onClick = { s.goBack() },
-                                enabled = canBack
-                            ) { Text("رجوع") }
-                            OutlinedButton(
-                                onClick = { s.goForward() },
-                                enabled = canFwd
-                            ) { Text("تقدم") }
-                            OutlinedButton(onClick = { s.reload() }) { Text("تحديث") }
-                            OutlinedButton(onClick = {
-                                tabIp = "…"
-                                Thread {
-                                    val ip = IpCheck.fetchForTab(tab) ?: "—"
-                                    runOnUiThread { tabIp = ip }
-                                }.start()
-                            }) { Text("فحص IP") }
+                            Text(
+                                "التبويب ${tab.id} • ${proxyModeLabel(tab.proxyMode)} • IP: $tabIp • $uaLabel" +
+                                    if (tab.resistFingerprinting || tab.proxyMode == ProxyMode.PROFESSIONAL) " • مقاومة البصمة" else "",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = { restartTab() }) { Text("إعادة تشغيل") }
+                            TextButton(onClick = { checkIpNow() }) { Text("فحص IP") }
                         }
-                        Text(
-                            "التبويب ${tab.id} • ${proxyModeLabel(tab.proxyMode)} • IP: $tabIp • $uaLabel" +
-                                if (tab.resistFingerprinting || tab.proxyMode == ProxyMode.PROFESSIONAL) " • مقاومة البصمة" else "",
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                        )
                         if (vpnBadge.isNotEmpty()) {
                             Text(
                                 vpnBadge,
@@ -547,6 +591,18 @@ open class TabActivity : ComponentActivity() {
                             "connecting" -> "جارٍ الاتصال…"
                             else -> "غير متصل"
                         }
+                        // v1.4: تبديل VPN من صف واحد — يُستخدم من صف
+                        // VPN ومن حبة التبديل معاً (لا نسختين).
+                        val toggleVpn: () -> Unit = {
+                            showMenu = false
+                            startActivity(
+                                Intent(ctx, MainActivity::class.java)
+                                    .putExtra("toggle_vpn", true)
+                                    .putExtra("reopen_tab_id", tabId)
+                                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                            )
+                            finish()
+                        }
                         val openManagerScreen: (String?) -> Unit = { screen ->
                             val intent = Intent(ctx, MainActivity::class.java)
                                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -559,121 +615,151 @@ open class TabActivity : ComponentActivity() {
                                 .clickable { showMenu = false }
                         ) {
                             Card(
-                                Modifier.align(Alignment.BottomCenter)
-                                    .fillMaxWidth().padding(8.dp)
+                                Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                                shape = RoundedCornerShape(
+                                    topStart = 24.dp,
+                                    topEnd = 24.dp,
+                                    bottomStart = 0.dp,
+                                    bottomEnd = 0.dp
+                                ),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surface
+                                )
                             ) {
                                 Column(
-                                    Modifier.padding(12.dp)
+                                    Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                                         .verticalScroll(rememberScrollState()),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
+                                    // v1.4: مقبض سحب أعلى الورقة بأسلوب فايرفوكس.
+                                    Box(
+                                        Modifier.align(Alignment.CenterHorizontally)
+                                            .size(width = 40.dp, height = 4.dp)
+                                            .background(
+                                                MaterialTheme.colorScheme.outline,
+                                                RoundedCornerShape(50)
+                                            )
+                                    )
                                     Row(
                                         Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceEvenly
                                     ) {
-                                        OutlinedButton(onClick = { s.goBack(); showMenu = false }, enabled = canBack) { Text("رجوع") }
-                                        OutlinedButton(onClick = { s.goForward(); showMenu = false }, enabled = canFwd) { Text("تقدم") }
-                                        OutlinedButton(onClick = {
+                                        FirefoxMenuAction("←", "رجوع", canBack) { s.goBack(); showMenu = false }
+                                        FirefoxMenuAction("→", "تقدم", canFwd) { s.goForward(); showMenu = false }
+                                        FirefoxMenuAction("↗", "مشاركة", true) {
                                             val send = Intent(Intent.ACTION_SEND).apply {
                                                 type = "text/plain"
                                                 putExtra(Intent.EXTRA_TEXT, currentUrl)
                                             }
                                             startActivity(Intent.createChooser(send, "مشاركة الرابط"))
                                             showMenu = false
-                                        }) { Text("مشاركة") }
-                                        OutlinedButton(onClick = { s.reload(); showMenu = false }) { Text("تحديث") }
-                                    }
-                                    Row(
-                                        Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(Modifier.weight(1f)) {
-                                            Text("VPN", style = MaterialTheme.typography.titleMedium)
-                                            Text(vpnLine, style = MaterialTheme.typography.bodySmall)
-                                            Text(
-                                                "مفتاح VPN يبدّل نفق المتصفح كله — يُنفَّذ " +
-                                                    "من المدير ثم يُعاد فتح التبويب.",
-                                                style = MaterialTheme.typography.bodySmall
-                                            )
                                         }
-                                        Button(onClick = {
-                                            showMenu = false
-                                            startActivity(
-                                                Intent(ctx, MainActivity::class.java)
-                                                    .putExtra("toggle_vpn", true)
-                                                    .putExtra("reopen_tab_id", tabId)
-                                                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                                            )
-                                            finish()
-                                        }) {
-                                            Text(if (shared.vpnStatus == "connected") "قطع" else "تشغيل")
-                                        }
+                                        FirefoxMenuAction("↻", "تحديث", true) { s.reload(); showMenu = false }
                                     }
-                                    OutlinedButton(
+                                    // v1.4: صف VPN بأسلوب فايرفوكس — كرة أرضية +
+                                    // حبة Off/متصل + سهم؛ النقرة كلها تبدّل النفق.
+                                    FirefoxMenuRow(
+                                        icon = "◍",
+                                        title = "VPN",
+                                        subtitle = "$vpnLine — يبدّل نفق المتصفح كله، " +
+                                            "ويُنفَّذ من المدير ثم يُعاد فتح التبويب.",
+                                        onClick = { toggleVpn() },
+                                        trailing = {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                FirefoxTogglePill(shared.vpnStatus == "connected") { toggleVpn() }
+                                                Text(" ›", style = MaterialTheme.typography.titleMedium)
+                                            }
+                                        }
+                                    )
+                                    FirefoxMenuRow(
+                                        icon = "★",
+                                        title = "حفظ الصفحة في الإشارات",
+                                        subtitle = null,
                                         onClick = {
                                             val added = BookmarkStore.add(ctx, currentTitle, currentUrl)
                                             bookmarkNotice = if (added) "تم حفظ الصفحة في الإشارات."
                                             else "الصفحة محفوظة مسبقاً في الإشارات."
                                             showMenu = false
                                         },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) { Text("حفظ الصفحة في الإشارات") }
-                                    OutlinedButton(
+                                        trailing = { Text("›", style = MaterialTheme.typography.titleMedium) }
+                                    )
+                                    FirefoxMenuRow(
+                                        icon = "⌕",
+                                        title = "البحث في الصفحة",
+                                        subtitle = null,
                                         onClick = { findActive = true; showMenu = false },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) { Text("البحث في الصفحة") }
-                                    Row(
-                                        Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text("موقع سطح المكتب", style = MaterialTheme.typography.bodyMedium)
-                                        Switch(
-                                            checked = desktopMode,
-                                            onCheckedChange = { applyDesktop(it) }
+                                        trailing = { Text("›", style = MaterialTheme.typography.titleMedium) }
+                                    )
+                                    FirefoxMenuRow(
+                                        icon = "▭",
+                                        title = "موقع سطح المكتب",
+                                        subtitle = if (desktopMode) "يعرض نسخة سطح المكتب"
+                                        else "يعرض نسخة الهاتف",
+                                        onClick = { applyDesktop(!desktopMode) },
+                                        trailing = {
+                                            FirefoxTogglePill(desktopMode) { applyDesktop(!desktopMode) }
+                                        }
+                                    )
+                                    FirefoxMenuRow(
+                                        icon = "⊞",
+                                        title = "الإضافات",
+                                        subtitle = "جرّب إضافة موصى بها — المثبتة: " +
+                                            if (extCount < 0) "…" else extCount.toString(),
+                                        onClick = { extExpanded = !extExpanded },
+                                        trailing = { Text(if (extExpanded) "⌃" else "›", style = MaterialTheme.typography.titleMedium) }
+                                    )
+                                    if (extExpanded) {
+                                        Text(
+                                            "لا يوجد متجر إضافات في GeckoView — الإضافات " +
+                                                "تُثبَّت فقط مدمجة في التطبيق أو من ملف .xpi، " +
+                                                "ولا يثبّت هذا الإصدار من متجر AMO.",
+                                            style = MaterialTheme.typography.bodySmall
                                         )
                                     }
-                                    Text(
-                                        "الإضافات — المثبتة: ${if (extCount < 0) "…" else extCount.toString()}",
-                                        style = MaterialTheme.typography.bodyMedium
-                                    )
-                                    Text(
-                                        "لا يوجد متجر إضافات في GeckoView — الإضافات " +
-                                            "تُثبَّت فقط مدمجة في التطبيق أو من ملف .xpi، " +
-                                            "ولا يثبّت هذا الإصدار من متجر AMO.",
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
                                     Row(
-                                        Modifier.fillMaxWidth(),
+                                        Modifier.fillMaxWidth()
+                                            .background(
+                                                MaterialTheme.colorScheme.surfaceVariant,
+                                                RoundedCornerShape(16.dp)
+                                            ).padding(vertical = 8.dp),
                                         horizontalArrangement = Arrangement.SpaceEvenly
                                     ) {
-                                        OutlinedButton(onClick = { openManagerScreen("history") }) { Text("السجل") }
-                                        OutlinedButton(onClick = { openManagerScreen("bookmarks") }) { Text("الإشارات") }
-                                        OutlinedButton(onClick = { openManagerScreen("downloads") }) { Text("التنزيلات") }
-                                        OutlinedButton(onClick = {
+                                        FirefoxMenuAction("◷", "السجل", true) { openManagerScreen("history") }
+                                        FirefoxMenuAction("★", "الإشارات", true) { openManagerScreen("bookmarks") }
+                                        FirefoxMenuAction("↓", "التنزيلات", true) { openManagerScreen("downloads") }
+                                        FirefoxMenuAction("●", "كلمات المرور", true) {
                                             runCatching {
                                                 startActivity(Intent(AUTOFILL_SETTINGS_ACTION))
                                             }
                                             showMenu = false
-                                        }) { Text("كلمات المرور") }
+                                        }
                                     }
-                                    Text(
-                                        "كلمات المرور تُدار من الملء التلقائي للنظام — " +
-                                            "Underwater لا يخزّن كلمة مرور أبداً.",
-                                        style = MaterialTheme.typography.bodySmall
+                                    // v1.4: صف "المزيد" — يفتح الملاحظات الصادقة
+                                    // (كلمات المرور من النظام، لا تخزين داخل التطبيق).
+                                    FirefoxMenuRow(
+                                        icon = "⋯",
+                                        title = "المزيد",
+                                        subtitle = null,
+                                        onClick = { moreExpanded = !moreExpanded },
+                                        trailing = { Text(if (moreExpanded) "⌃" else "›", style = MaterialTheme.typography.titleMedium) }
                                     )
-                                    OutlinedButton(
+                                    if (moreExpanded) {
+                                        Text(
+                                            "كلمات المرور تُدار من الملء التلقائي للنظام — " +
+                                                "Underwater لا يخزّن كلمة مرور أبداً.",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+                                    FirefoxMenuRow(
+                                        icon = "⚙",
+                                        title = "الإعدادات",
+                                        subtitle = null,
                                         onClick = {
                                             showMenu = false
                                             openManagerScreen("settings")
                                         },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) { Text("الإعدادات") }
-                                    OutlinedButton(
-                                        onClick = { showMenu = false },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) { Text("إغلاق القائمة") }
+                                        trailing = { Text("›", style = MaterialTheme.typography.titleMedium) }
+                                    )
                                 }
                             }
                         }
