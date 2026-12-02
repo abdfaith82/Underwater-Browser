@@ -7,8 +7,13 @@ import java.io.File
 
 /** وضع البروكسي الخاص بالتبويب. DIRECT و VPN_ONLY بلا بروكسي
  * (الفرق بينهما تسمية فقط: VPN_ONLY يعني «هذا التبويب يعتمد على
- * نفق VPN الكامل ولا يمر بأي بروكسي»). */
-enum class ProxyMode { DIRECT, TOR, SOCKS5, VPN_ONLY }
+ * نفق VPN الكامل ولا يمر بأي بروكسي»).
+ * PROFESSIONAL («الوضع الاحترافي المدمج»): يدمج في تبويب واحد
+ * VPN الكامل + Tor الخاص بالتبويب + تشديد البصمة الأقصى. تقنياً
+ * هو Tor على مستوى البروكسي (إعداد بروكسي واحد لكل محرك Gecko)،
+ * وVPN طبقة تحته على مستوى نظام التشغيل (Tor-over-VPN)؛ لذلك لا
+ * يمكن دمجه مع SOCKS5 مخصص — التبويب إما احترافي أو SOCKS5 مخصص. */
+enum class ProxyMode { DIRECT, TOR, SOCKS5, VPN_ONLY, PROFESSIONAL }
 
 data class TabRecord(
     val id: Int,
@@ -89,6 +94,7 @@ fun proxyModeLabel(mode: ProxyMode): String = when (mode) {
     ProxyMode.TOR -> "Tor"
     ProxyMode.SOCKS5 -> "SOCKS5"
     ProxyMode.VPN_ONLY -> "VPN فقط"
+    ProxyMode.PROFESSIONAL -> "احترافي • VPN+Tor"
 }
 
 /** سجل التبويبات: ملف JSON واحد في filesDir تقرأه وتكتبه كل العمليات
@@ -171,7 +177,9 @@ object UnderwaterState {
         val vpnServer: String = "",
         val killSwitch: Boolean = false,
         val vpnDropped: Boolean = false,
-        val torRunning: Boolean = false
+        val torRunning: Boolean = false,
+        /** تدوير VPN عند فتح تبويب احترافي جديد (افتراضي OFF). */
+        val rotateProOnOpen: Boolean = false
     )
 
     fun read(ctx: Context): State {
@@ -185,7 +193,8 @@ object UnderwaterState {
                 vpnServer = o.optString("vpnServer", ""),
                 killSwitch = o.optBoolean("killSwitch", false),
                 vpnDropped = o.optBoolean("vpnDropped", false),
-                torRunning = o.optBoolean("torRunning", false)
+                torRunning = o.optBoolean("torRunning", false),
+                rotateProOnOpen = o.optBoolean("rotateProOnOpen", false)
             )
         }.getOrDefault(State())
     }
@@ -199,6 +208,7 @@ object UnderwaterState {
                 put("killSwitch", s.killSwitch)
                 put("vpnDropped", s.vpnDropped)
                 put("torRunning", s.torRunning)
+                put("rotateProOnOpen", s.rotateProOnOpen)
             }
             File(ctx.filesDir, FILE).writeText(o.toString())
         }

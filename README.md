@@ -6,9 +6,66 @@
 للمتصفح كله مع Kill Switch.
 
 - الحزمة: `com.abd.underwater`
-- الإصدار: 1.0 (versionCode 1)
+- الإصدار: 1.1 (versionCode 2)
 - الواجهة: عربية، Jetpack Compose
 - البناء: GitHub Actions دائماً، لا بناء محلي
+
+## الوضع الاحترافي المدمج (v1.1)
+
+وضع واحد لكل تبويب يدمج الخيارات الاحترافية بدل اختيار واحد منها:
+
+- **VPN الكامل يتصل تلقائياً** عند فتح التبويب الاحترافي (أفضل خادم
+  VPNGate عبر محرك OpenVPN3 المضمّن)؛ إن فشل الاتصال يبقى التبويب
+  عبر Tor فقط وتظهر شارة صادقة «VPN غير متصل — التبويب يعمل عبر
+  Tor فقط» — ولا يدّعي أبداً أن VPN متصل وهو ليس كذلك.
+- **Tor الخاص بالتبويب**: بروكسي SOCKS إلى شيطان Tor على المنفذ
+  `9049+N` — أي أن حركة Tor تمر داخل نفق VPN (Tor-over-VPN،
+  قفزتان: VPN ثم Tor).
+- **أقصى تشديد للبصمة**: `privacy.resistFingerprinting=true`
+  مفروضة، حماية تتبع مفروضة، وحظر WebRTC عبر
+  `media.peerconnection.enabled=false` (تفضيل فايرفوكس القياسي
+  لمنع تسرب الـ IP الحقيقي عبر WebRTC).
+- **العزل الكامل** نفسه: عملية منفصلة وملف تعريف منفصل لكل تبويب.
+- **Kill Switch ملزِم**: إن كان مفتاح Kill Switch مفعّلاً والنفق
+  متوقف، يُحجب التبويب الاحترافي بشاشة «VPN انقطع — التصفح متوقف»
+  بدل التصفح عبر Tor وحده (حالة «جارٍ الاتصال» مهلة سماح حتى
+  يستقر النفق).
+- **شارة مميزة**: بطاقة بنفسجية «احترافي • VPN+Tor» في المدير وفي
+  شريط التبويب، و«فحص IP» يظهر IP خروج Tor (هو الظاهر للمواقع).
+- **تدوير VPN عند فتح تبويب احترافي جديد** (مفتاح في بطاقة VPN،
+  افتراضياً متوقف، مهلة 20 ثانية بين كل تدوير): يبدّل IP المتصفح
+  كله دفعة واحدة — نفق واحد على مستوى الجهاز، وليس IP تبويب واحد.
+
+### حدّ الوضع الاحترافي (صادق)
+
+- **لا يمكن دمجه مع SOCKS5 مخصص**: إعداد بروكسي واحد فقط لكل
+  محرك Gecko، فالتبويب إما احترافي (VPN+Tor) أو SOCKS5 مخصص —
+  أبداً الاثنان معاً.
+- **أبطأ بقفزتين** (VPN ثم Tor)، وCloudflare قد تتحدى مخارج Tor.
+
+### Professional mode (v1.1, English)
+
+One mode per tab that merges the professional options: whole-app
+VPN auto-connects when a professional tab opens (best VPNGate server
+via the embedded OpenVPN3 engine); if it fails the tab keeps working
+over Tor only with an honest "VPN غير متصل — التبويب يعمل عبر Tor
+فقط" badge. Tor proxy per tab (Tor-over-VPN, two hops). Maximum
+fingerprint hardening forced on: `privacy.resistFingerprinting=true`,
+tracking protection on, WebRTC blocked via
+`media.peerconnection.enabled=false` (the standard Firefox pref
+against real-IP leaks). Full per-tab isolation unchanged. Kill Switch
+is enforced: with Kill Switch ON and the tunnel down, a professional
+tab shows the block overlay instead of browsing ("connecting" is a
+grace period while the tunnel settles). A purple "احترافي • VPN+Tor"
+badge marks professional tabs. Optional "rotate VPN on opening a
+new professional tab" toggle (default OFF, 20 s cooldown) — rotation
+changes the IP for the whole browser at once (one tunnel
+device-wide), never one tab only.
+
+**Honest limit:** Professional mode cannot stack with a custom
+SOCKS5 proxy — one proxy setting per GeckoRuntime, so a tab is
+either Professional (VPN+Tor) or custom SOCKS5, never both. It is
+slower (double hop) and Cloudflare may still challenge Tor exits.
 
 ## البنية
 

@@ -308,6 +308,54 @@ object VpnController {
         connect(ctx, best, onNeedPermission)
     }
 
+    /**
+     * الوضع الاحترافي: عند فتح تبويب احترافي، يتصل بأفضل خادم VPN
+     * تلقائياً إن لم يكن النفق متصلاً أو قيد الاتصال. ينتظر قائمة
+     * الخوادم حتى 45 ثانية (قد يكون أول جلب من الشبكة)؛ إن لم تصل
+     * القائمة أو فشل الاتصال، يبقى التبويب يعمل عبر Tor فقط ويعرض
+     * شارة «VPN غير متصل» — ولا يدّعي أبداً أن VPN متصل وهو ليس كذلك.
+     */
+    fun ensureConnectedForProfessional(ctx: Context, onNeedPermission: (Intent) -> Unit) {
+        appCtx = ctx.applicationContext
+        if (state == ConnectionState.CONNECTED || state == ConnectionState.CONNECTING ||
+            state == ConnectionState.READYFORCONNECT
+        ) return
+        loadServers(ctx)
+        scope.launch {
+            var waited = 0
+            while (servers.isEmpty() && waited < 45) {
+                delay(1000)
+                waited++
+            }
+            if (servers.isEmpty()) {
+                lastError = "no_servers"
+                return@launch
+            }
+            if (state != ConnectionState.CONNECTED && state != ConnectionState.CONNECTING) {
+                connectBest(ctx, onNeedPermission)
+            }
+        }
+    }
+
+    private var lastProRotateMs = 0L
+
+    /**
+     * تدوير VPN عند فتح تبويب احترافي جديد (مهلة 20 ثانية بين كل
+     * تدوير وآخر حتى لا يُغرق النفق بإعادة اتصال متكررة). يعيد true
+     * إن بدأ التدوير فعلاً، وfalse إن كان النفق غير متصل أو لم تنتهِ
+     * المهلة بعد — وفي الحالتين لا يُعاد الاتصال خفيةً.
+     * ملاحظة صادقة: التدوير يبدّل IP المتصفح كله دفعة واحدة (نفق
+     * واحد على مستوى الجهاز)، وليس IP تبويب واحد فقط.
+     */
+    fun rotateProfessional(ctx: Context, onNeedPermission: (Intent) -> Unit): Boolean {
+        if (state != ConnectionState.CONNECTED) return false
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastProRotateMs < 20_000L) return false
+        lastProRotateMs = now
+        rotate(ctx, onNeedPermission)
+        return true
+    }
+
     /** يقرأ عنوان IP العام الحالي (قبل VPN أو بعده) من ipify. */
     fun refreshPublicIp() {
         scope.launch(Dispatchers.IO) {

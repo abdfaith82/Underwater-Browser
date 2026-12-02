@@ -20,6 +20,9 @@ object IpCheck {
 
     fun fetchForTab(tab: TabRecord): String? = when (tab.proxyMode) {
         ProxyMode.TOR -> fetchViaSocks("127.0.0.1", tabTorPort(tab.id))
+        // الاحترافي: البروكسي هو Tor أيضاً (VPN طبقة تحته على مستوى
+        // النظام) — فالـ IP الظاهر للمواقع هو IP خروج Tor، وهذا ما نفحصه.
+        ProxyMode.PROFESSIONAL -> fetchViaSocks("127.0.0.1", tabTorPort(tab.id))
         ProxyMode.SOCKS5 -> fetchViaSocks(tab.socksHost, tab.socksPort)
         else -> fetchDirect()
     }

@@ -67,6 +67,20 @@ class MainActivity : ComponentActivity() {
         }
         val onNeedPermission: (Intent) -> Unit = { vpnLauncher.launch(it) }
         val openTab: (Int) -> Unit = { id ->
+            val rec = TabStore.find(ctx, id)
+            if (rec != null && rec.proxyMode == ProxyMode.PROFESSIONAL) {
+                // الوضع الاحترافي المدمج: Tor يعمل أولاً، ثم VPN يتصل
+                // تلقائياً (أو يُدوَّر إن كان متصلاً وكان التدوير مفعّلاً).
+                // إن فشل VPN يبقى التبويب عبر Tor فقط مع شارة صادقة فيه.
+                if (!UnderwaterState.read(ctx).torRunning) TorManager.startTor(ctx)
+                if (UnderwaterState.read(ctx).rotateProOnOpen &&
+                    VpnController.state == ConnectionState.CONNECTED
+                ) {
+                    VpnController.rotateProfessional(ctx, onNeedPermission)
+                } else {
+                    VpnController.ensureConnectedForProfessional(ctx, onNeedPermission)
+                }
+            }
             val cls = when (id) {
                 1 -> Tab1Activity::class.java
                 2 -> Tab2Activity::class.java
@@ -89,6 +103,7 @@ class MainActivity : ComponentActivity() {
                 var notice by remember { mutableStateOf("") }
                 var tabIps by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
                 var killSwitch by remember { mutableStateOf(UnderwaterState.read(ctx).killSwitch) }
+                var rotatePro by remember { mutableStateOf(UnderwaterState.read(ctx).rotateProOnOpen) }
                 var editingTab by remember { mutableStateOf<TabRecord?>(null) }
                 var creatingTab by remember { mutableStateOf(false) }
                 var deletingTab by remember { mutableStateOf<TabRecord?>(null) }
@@ -197,6 +212,26 @@ class MainActivity : ComponentActivity() {
                             OutlinedButton(onClick = {
                                 startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
                             }) { Text("فتح إعدادات VPN في النظام") }
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("تدوير VPN عند فتح تبويب احترافي جديد", style = MaterialTheme.typography.bodyMedium)
+                                Switch(
+                                    checked = rotatePro,
+                                    onCheckedChange = {
+                                        rotatePro = it
+                                        UnderwaterState.update(ctx) { s -> s.copy(rotateProOnOpen = it) }
+                                    }
+                                )
+                            }
+                            Text(
+                                "التدوير يبدّل IP المتصفح كله دفعة واحدة — نفق VPN واحد " +
+                                    "على مستوى الجهاز، فلا يوجد VPN لكل تبويب. ومهلة 20 ثانية " +
+                                    "بين كل تدوير وآخر. افتراضياً متوقف.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
                             Text(
                                 "الـ Kill Switch الحقيقي في أندرويد هو خيار النظام " +
                                     "«Always-on VPN + حظر الاتصالات بدون VPN» — فعّله من " +
@@ -254,6 +289,15 @@ class MainActivity : ComponentActivity() {
                                         .background(Color(tab.color))
                                 )
                                 Text(tab.title, style = MaterialTheme.typography.titleMedium)
+                                if (tab.proxyMode == ProxyMode.PROFESSIONAL) {
+                                    Text(
+                                        "احترافي • VPN+Tor",
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.background(Color(0xFF6A1B9A))
+                                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
                                 Text(tab.url, style = MaterialTheme.typography.bodySmall)
                                 Text(
                                     "الوضع: ${proxyModeLabel(tab.proxyMode)}" +
@@ -307,7 +351,11 @@ class MainActivity : ComponentActivity() {
                             "مستخدم وكلمة مرور) غير مدعومة في Gecko — تُحفظ ولا تُستخدم. " +
                             "البروكسيات العامة المجانية غير آمنة للجلسات المسجّلة — " +
                             "استخدمها للصفحات العامة فقط. تعدد عمليات GeckoView غير " +
-                            "مدعوم رسمياً من Mozilla وقد يكون غير مستقر على بعض الأجهزة.",
+                            "مدعوم رسمياً من Mozilla وقد يكون غير مستقر على بعض الأجهزة. " +
+                            "الوضع الاحترافي (v1.1) يدمج VPN + Tor + بصمة مشددة في تبويب " +
+                            "واحد، لكنه لا يقبل SOCKS5 مخصصاً (إعداد بروكسي واحد لكل " +
+                            "محرك)، وهو أبطأ بقفزتين (VPN ثم Tor)، وتدوير VPN يبدّل IP " +
+                            "المتصفح كله وليس تبويباً واحداً.",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -409,6 +457,16 @@ fun TabEditDialog(
                         Text(proxyModeLabel(m))
                     }
                 }
+                if (mode == ProxyMode.PROFESSIONAL) {
+                    Text(
+                        "الوضع الاحترافي المدمج: VPN + Tor + بصمة مشددة + عزل " +
+                            "كامل — أبطأ بسبب القفزتين (VPN ثم Tor)، وقد تتحدى " +
+                            "Cloudflare مخارج Tor. يفرض: مقاومة البصمة، حماية " +
+                            "التتبع، وحظر WebRTC. ولا يمكن دمجه مع SOCKS5 مخصص: " +
+                            "التبويب إما احترافي (VPN+Tor) أو SOCKS5 مخصص.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
                 if (mode == ProxyMode.SOCKS5) {
                     OutlinedTextField(
                         value = socksHost, onValueChange = { socksHost = it },
@@ -487,8 +545,9 @@ fun TabEditDialog(
                         socksPass = socksPass,
                         uaProfile = uaProfile,
                         language = language,
-                        resistFingerprinting = resistFp,
-                        trackingProtection = tracking
+                        // الوضع الاحترافي يفرض تشديد البصمة كاملاً عند الحفظ
+                        resistFingerprinting = resistFp || mode == ProxyMode.PROFESSIONAL,
+                        trackingProtection = tracking || mode == ProxyMode.PROFESSIONAL
                     )
                 )
             }) { Text("حفظ") }

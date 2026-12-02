@@ -76,9 +76,10 @@ open class TabActivity : ComponentActivity() {
             .build()
         val runtime = GeckoRuntime.create(applicationContext, settings)
 
-        // 3) جلسة ببصمة التبويب (وكيل مستخدم + حماية تتبع)
+        // 3) جلسة ببصمة التبويب (وكيل مستخدم + حماية تتبع).
+        // الوضع الاحترافي يفرض حماية التتبع دائماً حتى لو ألغاها المستخدم.
         val sessionSettingsBuilder = GeckoSessionSettings.Builder()
-            .useTrackingProtection(tab.trackingProtection)
+            .useTrackingProtection(tab.trackingProtection || tab.proxyMode == ProxyMode.PROFESSIONAL)
         val ua = uaForTab(tab)
         if (ua != null) sessionSettingsBuilder.userAgentOverride(ua)
         val s = GeckoSession(sessionSettingsBuilder.build())
@@ -138,7 +139,19 @@ open class TabActivity : ComponentActivity() {
                     }
                 }
                 val killActive = shared.killSwitch && shared.vpnDropped
-                val torMissing = tab.proxyMode == ProxyMode.TOR && !shared.torRunning
+                // الوضع الاحترافي + Kill Switch: إن كان النفق متوقفاً
+                // (لا متصلاً ولا قيد الاتصال) يُحجب التصفح بدل المرور
+                // عبر Tor وحده. حالة «جارٍ الاتصال» مهلة سماح حتى
+                // يستقر النفق — فإن انتهى بلا اتصال ظهر الحجب.
+                val proBlocked = tab.proxyMode == ProxyMode.PROFESSIONAL && shared.killSwitch &&
+                    (shared.vpnStatus == "disconnected" || shared.vpnStatus == "error")
+                val blocked = killActive || proBlocked
+                val torMissing = (tab.proxyMode == ProxyMode.TOR || tab.proxyMode == ProxyMode.PROFESSIONAL) &&
+                    !shared.torRunning
+                val vpnBadge = if (tab.proxyMode == ProxyMode.PROFESSIONAL) {
+                    if (shared.vpnStatus == "connected") "VPN متصل عبر ${shared.vpnServer} — التبويب عبر Tor فوق VPN"
+                    else "VPN غير متصل — التبويب يعمل عبر Tor فقط"
+                } else ""
                 val uaLabel = when (tab.uaProfile) {
                     "desktop" -> "فايرفوكس سطح مكتب"
                     "variant" -> "أندرويد متنوع"
@@ -183,10 +196,18 @@ open class TabActivity : ComponentActivity() {
                         }
                         Text(
                             "التبويب ${tab.id} • ${proxyModeLabel(tab.proxyMode)} • IP: $tabIp • $uaLabel" +
-                                if (tab.resistFingerprinting) " • مقاومة البصمة" else "",
+                                if (tab.resistFingerprinting || tab.proxyMode == ProxyMode.PROFESSIONAL) " • مقاومة البصمة" else "",
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                         )
+                        if (vpnBadge.isNotEmpty()) {
+                            Text(
+                                vpnBadge,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (shared.vpnStatus == "connected") Color(0xFF2E7D32) else Color(0xFFB26A00),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                            )
+                        }
                         if (torMissing) {
                             Text(
                                 "Tor غير مشغّل — شغّله من الشاشة الرئيسية حتى يعمل هذا التبويب.",
@@ -200,7 +221,7 @@ open class TabActivity : ComponentActivity() {
                             modifier = Modifier.fillMaxWidth().weight(1f)
                         )
                     }
-                    if (killActive) {
+                    if (blocked) {
                         Box(
                             Modifier.fillMaxSize().background(Color(0xFF1B1B1B)),
                             contentAlignment = Alignment.Center
@@ -262,7 +283,9 @@ internal fun buildYaml(tab: TabRecord, profileDir: File): String {
         "prefs:"
     )
     when (tab.proxyMode) {
-        ProxyMode.TOR -> {
+        ProxyMode.TOR, ProxyMode.PROFESSIONAL -> {
+            // الاحترافي: البروكسي هو Tor أيضاً — VPN طبقة تحته على
+            // مستوى نظام التشغيل (Tor-over-VPN)، لا إعداد بروكسي ثانٍ.
             lines += "  network.proxy.type: 1"
             lines += "  network.proxy.socks: \"127.0.0.1\""
             lines += "  network.proxy.socks_port: ${tabTorPort(tab.id)}"
@@ -284,7 +307,14 @@ internal fun buildYaml(tab: TabRecord, profileDir: File): String {
         else -> tab.language
     }
     lines += "  network.proxy.no_proxies_on: \"localhost, 127.0.0.1\""
-    lines += "  privacy.resistFingerprinting: ${tab.resistFingerprinting}"
+    // الاحترافي يفرض أقصى تشديد: مقاومة البصمة دائماً، وحظر WebRTC
+    // (media.peerconnection.enabled=false — تفضيل فايرفوكس القياسي
+    // لمنع تسرب الـ IP الحقيقي عبر WebRTC) حتى لو ألغاه المستخدم.
+    val hardFp = tab.resistFingerprinting || tab.proxyMode == ProxyMode.PROFESSIONAL
+    lines += "  privacy.resistFingerprinting: $hardFp"
+    if (tab.proxyMode == ProxyMode.PROFESSIONAL) {
+        lines += "  media.peerconnection.enabled: false"
+    }
     lines += "  intl.accept_languages: \"$langs\""
     return lines.joinToString("\n")
 }
