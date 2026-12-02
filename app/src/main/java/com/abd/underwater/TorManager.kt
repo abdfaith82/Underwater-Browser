@@ -75,8 +75,14 @@ object TorManager {
         }
     }
 
-    /** يكتب torrc بمنافذ SOCKS الستة ثم يشغّل خدمة Tor. */
+    /** يكتب torrc بمنافذ SOCKS الستة ثم يشغّل خدمة Tor. حارس
+     * ضد التشغيل المزدوج (v1.2): فتح تبويب احترافي ثانٍ أثناء
+     * bootstrap الأول كان يعيد كتابة torrc ويعيد تشغيل الخدمة
+     * فيقطع التمهيد — إن كان Tor قيد التشغيل أو متصلاً لا نفعل شيئاً. */
     fun startTor(ctx: Context) {
+        if (status.value == "جارٍ التشغيل…" || status.value.startsWith("جارٍ الاتصال") ||
+            status.value == "متصل — Tor جاهز") return
+        if (UnderwaterState.read(ctx.applicationContext).torRunning) return
         val appCtx = ctx.applicationContext
         val torrc = TorService.getTorrc(appCtx)
         val dataDir = File(appCtx.filesDir, "tor-data").apply { mkdirs() }

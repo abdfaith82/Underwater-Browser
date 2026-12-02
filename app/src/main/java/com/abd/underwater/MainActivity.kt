@@ -58,6 +58,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashLog.install(applicationContext)
         val ctx = this
         val reconnectRequested = intent.getBooleanExtra("reconnect_vpn", false)
         val reopenTabId = intent.getIntExtra("reopen_tab_id", 0)
@@ -90,7 +91,14 @@ class MainActivity : ComponentActivity() {
                 5 -> Tab5Activity::class.java
                 else -> Tab6Activity::class.java
             }
-            startActivity(Intent(ctx, cls).putExtra("tab_id", id))
+            // v1.2: CLEAR_TOP حتى لا توجد نسختان حيّتان من التبويب
+            // نفسه في العملية نفسها — نسخة قديمة خلف الجديدة تعني
+            // أن onDestroy للأولى قد يغلق محرك الثانية أثناء عملها.
+            startActivity(
+                Intent(ctx, cls)
+                    .putExtra("tab_id", id)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            )
         }
 
         setContent {
@@ -103,6 +111,9 @@ class MainActivity : ComponentActivity() {
                 val torError by TorManager.lastError.collectAsState()
                 var notice by remember { mutableStateOf("") }
                 var tabIps by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
+                // v1.2: آخر انهيار مسجّل محلياً (إن وجد) حتى يصوّره
+                // المستخدم ويرسله بدل وصف الانهيار من الذاكرة.
+                var lastCrash by remember(tabsVersion) { mutableStateOf(CrashLog.readLast(ctx)) }
                 var killSwitch by remember { mutableStateOf(UnderwaterState.read(ctx).killSwitch) }
                 var rotatePro by remember { mutableStateOf(UnderwaterState.read(ctx).rotateProOnOpen) }
                 var showFirefoxOptions by remember { mutableStateOf(false) }
@@ -162,6 +173,21 @@ class MainActivity : ComponentActivity() {
                     )
                     if (notice.isNotEmpty()) {
                         Text(notice, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    if (lastCrash.isNotEmpty()) {
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("آخر خطأ مسجّل", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    lastCrash.lines().take(4).joinToString("\n"),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                OutlinedButton(onClick = {
+                                    CrashLog.clear(ctx)
+                                    lastCrash = ""
+                                }) { Text("مسح سجل الخطأ") }
+                            }
+                        }
                     }
                     OutlinedButton(onClick = { showFirefoxOptions = true }) {
                         Text("خيارات فايرفوكس")

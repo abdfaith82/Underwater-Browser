@@ -47,6 +47,22 @@ class Tab4Activity : TabActivity()
 class Tab5Activity : TabActivity()
 class Tab6Activity : TabActivity()
 
+/** حامل محرك التبويب في هذه العملية (v1.2 — إصلاح الانهيار عند
+ * إعادة الفتح).
+ *
+ * السبب: GeckoRuntime.create() يرمي استثناءً إن كان محرك ما زال
+ * نشطاً في العملية نفسها (محرك واحد لكل عملية أندرويد — javadoc
+ * موزيلا + Bug 1615292)، وأندرويد يعيد استخدام عملية :tabN عند
+ * إغلاق التبويب وإعادة فتحه، فكان الإنشاء الثاني غير المشروط ينهار.
+ * الحل: إعادة استخدام المحرك الحي بدل إنشاء واحد جديد، وإغلاقه في
+ * onDestroy. الثمن الصادق: خيارات YAML المتغيرة (بروكسي/خيارات
+ * فايرفوكس) لا تسري على محرك معاد استخدامه حتى زر «إعادة تشغيل»
+ * الذي يقتل العملية — الانهيار أهم من التفضيلات القديمة. */
+internal object TabRuntime {
+    @Volatile
+    var runtime: GeckoRuntime? = null
+}
+
 /** تبويب واحد في عملية أندرويد منفصلة (:tabN).
  * كل عملية تنشئ محرك GeckoView خاصاً بها، بملف إعداد YAML خاص
  * (بروكسي + بصمة خاصة بالتبويب)، وبملف تعريف (profile) مستقل
@@ -56,6 +72,7 @@ open class TabActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashLog.install(applicationContext)
         val ctx = this
         val tabId = intent.getIntExtra("tab_id", 1)
         val tab = TabStore.find(ctx, tabId)
@@ -81,11 +98,50 @@ open class TabActivity : ComponentActivity() {
         cfgFile.writeText(buildYaml(tab, profileDir, opts))
         Log.i("Underwater", "tab $tabId config=${cfgFile.absolutePath} profile=${profileDir.absolutePath}")
 
-        // 3) محرك GeckoView خاص بهذه العملية وحدها
+        // 3) محرك GeckoView خاص بهذه العملية وحدها — إعادة استخدام
+        // (v1.2) لا إنشاء غير مشروط: إن بقي محرك حي من فتح سابق
+        // في العملية نفسها (أندرويد يعيد استخدام :tabN) فإنشاء
+        // ثانٍ يرمي استثناءً وينهار التطبيق. وإن فشل الإنشاء رغم
+        // ذلك، شاشة خطأ عربية بدل الانهيار.
         val settings = GeckoRuntimeSettings.Builder()
             .configFilePath(cfgFile.absolutePath)
             .build()
-        val runtime = GeckoRuntime.create(applicationContext, settings)
+        val runtimeResult = runCatching {
+            TabRuntime.runtime ?: GeckoRuntime.create(applicationContext, settings)
+                .also { TabRuntime.runtime = it }
+        }
+        val runtime = runtimeResult.getOrElse { err ->
+            Log.e("Underwater", "GeckoRuntime create failed for tab $tabId", err)
+            CrashLog.record(ctx, "engine-create-failed", err)
+            setContent {
+                MaterialTheme {
+                    Column(
+                        Modifier.fillMaxSize().padding(24.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("تعذّر تشغيل محرك التبويب", style = MaterialTheme.typography.headlineSmall)
+                        Text(
+                            "لم يبدأ محرك فايرفوكس لهذا التبويب (${err.message ?: "خطأ غير معروف"}). " +
+                                "جرّب إعادة تشغيل التبويب — فإن تكرر، صوّر بطاقة «آخر خطأ» " +
+                                "في الشاشة الرئيسية وأرسلها.",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Button(onClick = {
+                            startActivity(
+                                Intent(ctx, MainActivity::class.java)
+                                    .putExtra("reopen_tab_id", tabId)
+                            )
+                            android.os.Process.killProcess(android.os.Process.myPid())
+                        }) { Text("إعادة تشغيل التبويب") }
+                        OutlinedButton(onClick = {
+                            startActivity(Intent(ctx, MainActivity::class.java))
+                            finish()
+                        }) { Text("العودة لمدير التبويبات") }
+                    }
+                }
+            }
+            return
+        }
 
         // 4) جلسة ببصمة التبويب + خيارات فايرفوكس على مستوى الجلسة.
         // الوضع الاحترافي يفرض حماية التتبع دائماً حتى لو ألغاها المستخدم.
@@ -290,6 +346,16 @@ open class TabActivity : ComponentActivity() {
 
     override fun onDestroy() {
         runCatching { session?.close() }
+        session = null
+        // v1.2: إغلاق المحرك عند تدمير التبويب — كان onDestroy
+        // يغلق الجلسة فقط فيبقى المحرك نشطاً في العملية، فيرمي
+        // الإنشاء الثاني عند إعادة الفتح وينهار التطبيق. يُمسح
+        // الحامل حتى لو رمى shutdown نفسه حتى لا يُعاد استخدام
+        // محرك ميت. (لا يرمي أبداً للخارج: كله داخل runCatching.)
+        if (TabRuntime.runtime != null) {
+            runCatching { GeckoRuntime.shutdown() }
+            TabRuntime.runtime = null
+        }
         super.onDestroy()
     }
 }

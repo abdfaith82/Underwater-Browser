@@ -23,11 +23,17 @@
              خدمة OpenVPN معلنة في manifest مكتبة tim06 نفسها،
              وخدمة Tor معلنة في manifest مكتبة tor-android — لا تُعاد
              كتابة أي منهما هنا. -->
-        <activity android:name=".Tab1Activity" android:process=":tab1" android:exported="false" />
-        <activity android:name=".Tab2Activity" android:process=":tab2" android:exported="false" />
-        <activity android:name=".Tab3Activity" android:process=":tab3" android:exported="false" />
-        <activity android:name=".Tab4Activity" android:process=":tab4" android:exported="false" />
-        <activity android:name=".Tab5Activity" android:process=":tab5" android:exported="false" />
-        <activity android:name=".Tab6Activity" android:process=":tab6" android:exported="false" />
+        <activity android:name=".Tab1Activity" android:process=":tab1" android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" />
+        <activity android:name=".Tab2Activity" android:process=":tab2" android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" />
+        <activity android:name=".Tab3Activity" android:process=":tab3" android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" />
+        <activity android:name=".Tab4Activity" android:process=":tab4" android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" />
+        <activity android:name=".Tab5Activity" android:process=":tab5" android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" />
+        <activity android:name=".Tab6Activity" android:process=":tab6" android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" />
     </application>
 </manifest>

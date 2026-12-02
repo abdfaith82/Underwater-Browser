@@ -6,9 +6,48 @@
 للمتصفح كله مع Kill Switch.
 
 - الحزمة: `com.abd.underwater`
-- الإصدار: 1.1 (versionCode 2)
+- الإصدار: 1.2 (versionCode 3)
 - الواجهة: عربية، Jetpack Compose
 - البناء: GitHub Actions دائماً، لا بناء محلي
+
+## v1.2 — إصلاح الانهيار عند إعادة الفتح
+
+**السبب (مؤكد من الكود):** كان `TabActivity.onCreate()` يستدعي
+`GeckoRuntime.create()` دون شرط، وكان `onDestroy()` يغلق الجلسة
+فقط دون إغلاق المحرك. و`create()` يرمي استثناءً إن كان محرك ما زال
+نشطاً في العملية نفسها (محرك واحد لكل عملية — javadoc موزيلا +
+Bug 1615292)، وأندرويد يعيد استخدام عملية `:tabN` عند إغلاق
+التبويب وإعادة فتحه، فكان الإنشاء الثاني ينهار.
+
+**الإصلاح:**
+- حامل محرك لكل عملية (`TabRuntime`): إعادة استخدام المحرك الحي
+  بدل إنشاء ثانٍ، وإغلاقه بـ `GeckoRuntime.shutdown()` في
+  `onDestroy` مع مسح الحامل حتى لو رمى الإغلاق نفسه.
+- `android:configChanges` على التبويبات الست حتى لا يعيد تدوير
+  الهاتف إنشاء النشاط (والمحرك) في العملية نفسها.
+- شبكة أمان: فشل الإنشاء يعرض شاشة خطأ عربية مع زر إعادة تشغيل
+  التبويب بدل الانهيار.
+- سجل انهيار محلي (`underwater_crash.txt`، آخر انهيار فقط، لا
+  يُرفع لأي مكان) + بطاقة «آخر خطأ» في المدير حتى يصوّرها
+  المستخدم إن تكرر انهيار.
+- `FLAG_ACTIVITY_CLEAR_TOP` عند فتح تبويب حتى لا توجد نسختان
+  حيّتان منه في العملية نفسها، وحارس ضد تشغيل Tor مزدوج أثناء
+  التمهيد.
+- الثمن الصادق: خيارات YAML المتغيرة لا تسري على محرك معاد
+  استخدامه حتى زر «إعادة تشغيل» الذي يقتل العملية.
+
+### v1.2 — crash-on-reopen fix (English)
+
+**Cause:** `TabActivity.onCreate()` called `GeckoRuntime.create()`
+unconditionally while `onDestroy()` only closed the session and
+never shut the runtime down. `create()` throws if a runtime is
+already active in the process (one runtime per process), and Android
+reuses the `:tabN` process on reopen — so the second create crashed.
+**Fix:** per-process runtime holder (reuse, don't re-create),
+`GeckoRuntime.shutdown()` in `onDestroy`, `configChanges` on all
+six tab activities, an Arabic error screen instead of crashing, a
+local-only last-crash log + "last error" card, `CLEAR_TOP` on tab
+open, and a double-start guard for Tor.
 
 ## الوضع الاحترافي المدمج (v1.1)
 
