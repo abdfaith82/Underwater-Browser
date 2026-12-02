@@ -64,22 +64,40 @@ open class TabActivity : ComponentActivity() {
             return
         }
 
-        // 1) ملف إعدادات GeckoView الخاص بهذه العملية (يُقرأ عند إنشاء المحرك فقط)
+        // 1) خيارات فايرفوكس العامة؛ الوضع الاحترافي يفرض كل حماية.
+        // الحماية تجميعية: مفتاح التبويب نفسه (من حوار التعديل) يضيف
+        // حماية لتبويبه حتى لو أطفأها المفتاح العام — فلا يموت أي
+        // مفتاح قديم في الواجهة.
+        val rawOpts = FirefoxOptions.load(applicationContext)
+        val baseOpts = if (tab.proxyMode == ProxyMode.PROFESSIONAL) rawOpts.forcedProfessional() else rawOpts
+        val opts = baseOpts.copy(
+            resistFingerprinting = baseOpts.resistFingerprinting || tab.resistFingerprinting,
+            trackingProtection = baseOpts.trackingProtection || tab.trackingProtection
+        )
+
+        // 2) ملف إعدادات GeckoView الخاص بهذه العملية (يُقرأ عند إنشاء المحرك فقط)
         val cfgFile = File(filesDir, "geckoview-config-tab$tabId.yaml")
         val profileDir = File(filesDir, "gecko-profile-tab$tabId").apply { mkdirs() }
-        cfgFile.writeText(buildYaml(tab, profileDir))
+        cfgFile.writeText(buildYaml(tab, profileDir, opts))
         Log.i("Underwater", "tab $tabId config=${cfgFile.absolutePath} profile=${profileDir.absolutePath}")
 
-        // 2) محرك GeckoView خاص بهذه العملية وحدها
+        // 3) محرك GeckoView خاص بهذه العملية وحدها
         val settings = GeckoRuntimeSettings.Builder()
             .configFilePath(cfgFile.absolutePath)
             .build()
         val runtime = GeckoRuntime.create(applicationContext, settings)
 
-        // 3) جلسة ببصمة التبويب (وكيل مستخدم + حماية تتبع).
+        // 4) جلسة ببصمة التبويب + خيارات فايرفوكس على مستوى الجلسة.
         // الوضع الاحترافي يفرض حماية التتبع دائماً حتى لو ألغاها المستخدم.
         val sessionSettingsBuilder = GeckoSessionSettings.Builder()
-            .useTrackingProtection(tab.trackingProtection || tab.proxyMode == ProxyMode.PROFESSIONAL)
+            .useTrackingProtection(opts.trackingProtection)
+            .allowJavascript(opts.javaScript)
+            .usePrivateMode(opts.privateMode)
+            .suspendMediaWhenInactive(opts.suspendMedia)
+            .userAgentMode(
+                if (opts.desktopUa) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+                else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+            )
         val ua = uaForTab(tab)
         if (ua != null) sessionSettingsBuilder.userAgentOverride(ua)
         val s = GeckoSession(sessionSettingsBuilder.build())
@@ -165,6 +183,17 @@ open class TabActivity : ComponentActivity() {
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             OutlinedButton(onClick = { finish() }) { Text("التبويبات") }
+                            OutlinedButton(onClick = {
+                                // إعادة تشغيل التبويب في عملية جديدة حتى
+                                // تُطبَّق خيارات فايرفوكس (تُقرأ عند إنشاء
+                                // المحرك فقط): نفتح المدير ثم نقتل هذه
+                                // العملية — والمدير يعيد فتح التبويب.
+                                startActivity(
+                                    Intent(ctx, MainActivity::class.java)
+                                        .putExtra("reopen_tab_id", tabId)
+                                )
+                                android.os.Process.killProcess(android.os.Process.myPid())
+                            }) { Text("إعادة تشغيل") }
                             OutlinedTextField(
                                 value = addressText,
                                 onValueChange = { addressText = it },
@@ -273,7 +302,7 @@ internal fun normalizeUrl(raw: String): String {
     return "https://duckduckgo.com/?q=" + t.replace(" ", "+")
 }
 
-internal fun buildYaml(tab: TabRecord, profileDir: File): String {
+internal fun buildYaml(tab: TabRecord, profileDir: File, opts: FirefoxOptions): String {
     // تُبنى سطراً بسطر بمسافات صريحة — الاستيفاء داخل """...""" مع
     // trimIndent يكسر مسافات YAML عند إدخال قيمة متعددة الأسطر.
     val lines = mutableListOf(
@@ -307,14 +336,11 @@ internal fun buildYaml(tab: TabRecord, profileDir: File): String {
         else -> tab.language
     }
     lines += "  network.proxy.no_proxies_on: \"localhost, 127.0.0.1\""
-    // الاحترافي يفرض أقصى تشديد: مقاومة البصمة دائماً، وحظر WebRTC
-    // (media.peerconnection.enabled=false — تفضيل فايرفوكس القياسي
-    // لمنع تسرب الـ IP الحقيقي عبر WebRTC) حتى لو ألغاه المستخدم.
-    val hardFp = tab.resistFingerprinting || tab.proxyMode == ProxyMode.PROFESSIONAL
-    lines += "  privacy.resistFingerprinting: $hardFp"
-    if (tab.proxyMode == ProxyMode.PROFESSIONAL) {
-        lines += "  media.peerconnection.enabled: false"
-    }
+    // خيارات فايرفوكس العامة على مستوى المحرك (الوضع الاحترافي
+    // يفرض الحماية كاملة عبر forcedProfessional قبل الوصول هنا).
+    // لا نكتب privacy.resistFingerprinting منفصلاً — سطرها ضمن
+    // القائمة أدناه حتى لا يتكرر التفضيل نفسه مرتين.
+    lines += opts.toYamlLines()
     lines += "  intl.accept_languages: \"$langs\""
     return lines.joinToString("\n")
 }

@@ -60,6 +60,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val ctx = this
         val reconnectRequested = intent.getBooleanExtra("reconnect_vpn", false)
+        val reopenTabId = intent.getIntExtra("reopen_tab_id", 0)
         val vpnLauncher = registerForActivityResult(
             ActivityResultContracts.StartActivityForResult()
         ) { result ->
@@ -104,6 +105,7 @@ class MainActivity : ComponentActivity() {
                 var tabIps by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
                 var killSwitch by remember { mutableStateOf(UnderwaterState.read(ctx).killSwitch) }
                 var rotatePro by remember { mutableStateOf(UnderwaterState.read(ctx).rotateProOnOpen) }
+                var showFirefoxOptions by remember { mutableStateOf(false) }
                 var editingTab by remember { mutableStateOf<TabRecord?>(null) }
                 var creatingTab by remember { mutableStateOf(false) }
                 var deletingTab by remember { mutableStateOf<TabRecord?>(null) }
@@ -125,6 +127,11 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(Unit) {
                     VpnController.loadServers(ctx)
                     VpnController.refreshPublicIp()
+                }
+                // إعادة تشغيل تبويب بعد زر «إعادة تشغيل» داخله (يفتح
+                // في عملية جديدة فتُطبَّق خيارات فايرفوكس).
+                LaunchedEffect(reopenTabId) {
+                    if (reopenTabId in 1..MAX_TABS) openTab(reopenTabId)
                 }
                 LaunchedEffect(reconnectRequested) {
                     if (!reconnectRequested) return@LaunchedEffect
@@ -155,6 +162,9 @@ class MainActivity : ComponentActivity() {
                     )
                     if (notice.isNotEmpty()) {
                         Text(notice, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    OutlinedButton(onClick = { showFirefoxOptions = true }) {
+                        Text("خيارات فايرفوكس")
                     }
 
                     // بطاقة VPN الكامل
@@ -360,6 +370,12 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
+                if (showFirefoxOptions) {
+                    FirefoxOptionsDialog(
+                        ctx = ctx,
+                        onDismiss = { showFirefoxOptions = false }
+                    )
+                }
                 if (editingTab != null) {
                     TabEditDialog(
                         tab = editingTab!!,
@@ -550,6 +566,93 @@ fun TabEditDialog(
                         trackingProtection = tracking || mode == ProxyMode.PROFESSIONAL
                     )
                 )
+            }) { Text("حفظ") }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = onDismiss) { Text("إلغاء") }
+        }
+    )
+}
+
+/** صف مفتاح واحد في شاشة خيارات فايرفوكس: الشرح العربي + اسم
+ * التفضيل الحقيقي في فايرفوكس. */
+@androidx.compose.runtime.Composable
+fun FirefoxOptionRow(
+    title: String,
+    pref: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit
+) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium)
+            Text(pref, style = MaterialTheme.typography.bodySmall)
+        }
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+/**
+ * شاشة «خيارات فايرفوكس»: كل خيار حقيقي على مستوى محرك GeckoView.
+ * تُحفظ عامةً وتسري عند فتح التبويب التالي (تفضيلات YAML تُقرأ
+ * عند إنشاء المحرك فقط) — وللتبويبات المفتوحة زر «إعادة تشغيل»
+ * داخل التبويب يعيد فتحه في عملية جديدة.
+ */
+@androidx.compose.runtime.Composable
+fun FirefoxOptionsDialog(
+    ctx: android.content.Context,
+    onDismiss: () -> Unit
+) {
+    var opts by remember { mutableStateOf(FirefoxOptions.load(ctx)) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("خيارات فايرفوكس") },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    "تسري التغييرات عند فتح التبويب التالي — وللتبويبات " +
+                        "المفتوحة اضغط زر «إعادة تشغيل» داخل التبويب. " +
+                        "الوضع الاحترافي يفرض كل حماية أدناه تشغيلها " +
+                        "حتى لو أطفأتها هنا.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Text("الخصوصية والأمان", style = MaterialTheme.typography.titleSmall)
+                FirefoxOptionRow("مقاومة البصمة", "privacy.resistFingerprinting", opts.resistFingerprinting) { opts = opts.copy(resistFingerprinting = it) }
+                FirefoxOptionRow("حماية من التتبع (محرك + جلسة)", "privacy.trackingprotection.enabled", opts.trackingProtection) { opts = opts.copy(trackingProtection = it) }
+                FirefoxOptionRow("وضع HTTPS فقط", "dom.security.https_only_mode", opts.httpsOnly) { opts = opts.copy(httpsOnly = it) }
+                FirefoxOptionRow("إرسال رأس «عدم التتبع»", "privacy.donottrackheader.enabled", opts.doNotTrack) { opts = opts.copy(doNotTrack = it) }
+                FirefoxOptionRow("رفض كوكيز الطرف الثالث", "network.cookie.cookieBehavior = 1", opts.rejectThirdPartyCookies) { opts = opts.copy(rejectThirdPartyCookies = it) }
+                FirefoxOptionRow("حظر WebRTC (منع تسرب IP)", "media.peerconnection.enabled = false", opts.blockWebRtc) { opts = opts.copy(blockWebRtc = it) }
+                FirefoxOptionRow("تعطيل القياس عن بعد", "toolkit.telemetry.enabled = false", opts.disableTelemetry) { opts = opts.copy(disableTelemetry = it) }
+                FirefoxOptionRow("حظر التشغيل التلقائي المسموع", "media.autoplay.default = 1", opts.blockAutoplay) { opts = opts.copy(blockAutoplay = it) }
+                FirefoxOptionRow("تعطيل Pocket", "extensions.pocket.enabled = false", opts.disablePocket) { opts = opts.copy(disablePocket = it) }
+                FirefoxOptionRow("التصفح الآمن (برمجيات خبيثة + تصيّد)", "browser.safebrowsing.malware/phishing.enabled", opts.safeBrowsing) { opts = opts.copy(safeBrowsing = it) }
+                FirefoxOptionRow("وضع القراءة", "reader.parse-on-load.enabled", opts.readerMode) { opts = opts.copy(readerMode = it) }
+                Text("خيارات الجلسة", style = MaterialTheme.typography.titleSmall)
+                FirefoxOptionRow("JavaScript", "allowJavascript", opts.javaScript) { opts = opts.copy(javaScript = it) }
+                FirefoxOptionRow("الوضع الخاص لكل تبويب", "usePrivateMode", opts.privateMode) { opts = opts.copy(privateMode = it) }
+                FirefoxOptionRow("وكيل مستخدم سطح المكتب", "userAgentMode = DESKTOP", opts.desktopUa) { opts = opts.copy(desktopUa = it) }
+                FirefoxOptionRow("إيقاف الوسائط عند عدم النشاط", "suspendMediaWhenInactive", opts.suspendMedia) { opts = opts.copy(suspendMedia = it) }
+                Text(
+                    "غير مشمول — بصراحة: Firefox Sync، متجر الإضافات، " +
+                        "واجهة Pocket، Firefox View، ومدير كلمات المرور " +
+                        "المدمج. هذه ميزات تطبيق فايرفوكس نفسه وليست " +
+                        "تفضيلات محرك، ولا يمكن تفعيلها من GeckoView.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                FirefoxOptions.save(ctx, opts)
+                onDismiss()
             }) { Text("حفظ") }
         },
         dismissButton = {

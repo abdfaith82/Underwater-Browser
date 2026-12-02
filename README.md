@@ -67,6 +67,49 @@ SOCKS5 proxy — one proxy setting per GeckoRuntime, so a tab is
 either Professional (VPN+Tor) or custom SOCKS5, never both. It is
 slower (double hop) and Cloudflare may still challenge Tor exits.
 
+## خيارات فايرفوكس (v1.1)
+
+زر «خيارات فايرفوكس» في الشاشة الرئيسية يفتح كل خيار حقيقي على
+مستوى محرك GeckoView، باسمه الحقيقي في فايرفوكس وشرح عربي من سطر:
+
+- مقاومة البصمة `privacy.resistFingerprinting`، حماية التتبع
+  `privacy.trackingprotection.enabled` (+ الجلسة)، وضع HTTPS فقط
+  `dom.security.https_only_mode`، رأس عدم التتبع
+  `privacy.donottrackheader.enabled`، رفض كوكيز الطرف الثالث
+  `network.cookie.cookieBehavior=1`، حظر WebRTC
+  `media.peerconnection.enabled=false`، تعطيل القياس
+  `toolkit.telemetry.enabled=false`، حظر التشغيل التلقائي المسموع
+  `media.autoplay.default=1`، تعطيل Pocket
+  `extensions.pocket.enabled=false`، التصفح الآمن
+  `browser.safebrowsing.malware/phishing.enabled`، وضع القراءة
+  `reader.parse-on-load.enabled`.
+- خيارات الجلسة: JavaScript (`allowJavascript`)، الوضع الخاص
+  (`usePrivateMode`)، وكيل مستخدم سطح المكتب (`userAgentMode`)،
+  إيقاف الوسائط عند عدم النشاط (`suspendMediaWhenInactive`).
+
+تسري التغييرات عند فتح التبويب التالي (تفضيلات YAML تُقرأ عند
+إنشاء المحرك فقط) — وللتبويبات المفتوحة زر «إعادة تشغيل» داخل
+التبويب يعيد فتحه في عملية جديدة بالإعدادات الجديدة. الوضع
+الاحترافي يفرض كل حماية تشغيلها حتى لو أطفأها المستخدم.
+
+غير مشمول — بصراحة: Firefox Sync، متجر الإضافات، واجهة Pocket،
+Firefox View، ومدير كلمات المرور المدمج — ميزات تطبيق فايرفوكس
+نفسه وليست تفضيلات محرك، ولا يمكن تفعيلها من GeckoView.
+
+### Firefox options (v1.1, English)
+
+A "خيارات فايرفوكس" screen exposes every real engine-level Firefox
+option by its real pref name (resistFingerprinting, tracking
+protection, HTTPS-Only, DNT, third-party cookie rejection, WebRTC
+block, telemetry off, autoplay block, Pocket off, Safe Browsing,
+Reader mode, plus session toggles: JavaScript, private mode,
+desktop UA mode, suspend media). Settings apply on the next tab
+open (YAML prefs are creation-time only); open tabs have a
+"إعادة تشغيل" button that reopens them in a fresh process.
+Professional mode forces all protections on. Not included, honestly:
+Firefox Sync, add-ons store, Pocket UI, Firefox View, built-in
+password manager — Firefox-app features, not engine prefs.
+
 ## البنية
 
 ### لماذا عملية لكل تبويب؟
