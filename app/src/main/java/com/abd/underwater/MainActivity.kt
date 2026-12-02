@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +28,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -51,16 +55,34 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     private val tabsRefresh = MutableStateFlow(0)
 
+    /** هل انطلق هذا النشاط من مشغّل التطبيق (لا من تبويب داخلي)؟
+     * يُستخدم لخيار «إغلاق التبويبات عند الخروج»: لا يُمسح شيء
+     * عند إعادة إنشاء المدير داخلياً (CLEAR_TOP من تبويب). */
+    private var launchedFromLauncher = false
+
     override fun onResume() {
         super.onResume()
         tabsRefresh.value++
     }
 
+    override fun onDestroy() {
+        // v1.3: إغلاق التبويبات عند الخروج — فقط عند خروج حقيقي
+        // (رجوع المستخدم من المدير بعد تشغيل من المشغّل)، لا عند
+        // إعادة إنشاء داخلية.
+        if (isFinishing && launchedFromLauncher) {
+            val s = AppSettings.load(this)
+            if (s.closeTabsOnExit) TabStore.clearAll(this)
+        }
+        super.onDestroy()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CrashLog.install(applicationContext)
+        launchedFromLauncher = intent.action == Intent.ACTION_MAIN
         val ctx = this
         val reconnectRequested = intent.getBooleanExtra("reconnect_vpn", false)
+        val toggleVpnRequested = intent.getBooleanExtra("toggle_vpn", false)
         val reopenTabId = intent.getIntExtra("reopen_tab_id", 0)
         val vpnLauncher = registerForActivityResult(
             ActivityResultContracts.StartActivityForResult()
@@ -69,6 +91,7 @@ class MainActivity : ComponentActivity() {
         }
         val onNeedPermission: (Intent) -> Unit = { vpnLauncher.launch(it) }
         val openTab: (Int) -> Unit = { id ->
+            AppSettings.updateLastTab(ctx, id)
             val rec = TabStore.find(ctx, id)
             if (rec != null && rec.proxyMode == ProxyMode.PROFESSIONAL) {
                 // الوضع الاحترافي المدمج: Tor يعمل أولاً، ثم VPN يتصل
@@ -102,7 +125,25 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            MaterialTheme {
+            // v1.3: مظهر الإعدادات (فاتح/داكن/نظام) + حجم نص المدير.
+            var appSettings by remember { mutableStateOf(AppSettings.load(ctx)) }
+            // v1.3: شاشات المدير (الإعدادات/السجل/الإشارات/التنزيلات)
+            // — تُفتح من قائمة ⋮ داخل التبويب عبر open_screen.
+            var managerScreen by remember {
+                mutableStateOf(
+                    intent.getStringExtra("open_screen")
+                        ?: if (intent.getBooleanExtra("open_settings", false)) "settings" else null
+                )
+            }
+            val darkTheme = when (appSettings.theme) {
+                "dark" -> true
+                "light" -> false
+                else -> isSystemInDarkTheme()
+            }
+            MaterialTheme(
+                colorScheme = if (darkTheme) darkColorScheme() else lightColorScheme(),
+                typography = scaledTypography(appSettings.textScaleFactor())
+            ) {
                 val scope = rememberCoroutineScope()
                 val tabsVersion by tabsRefresh.collectAsState()
                 val tabs = remember(tabsVersion) { TabStore.load(ctx) }
@@ -111,6 +152,8 @@ class MainActivity : ComponentActivity() {
                 val torError by TorManager.lastError.collectAsState()
                 var notice by remember { mutableStateOf("") }
                 var tabIps by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
+                // v1.3: بحث في نظرة التبويبات (بالعنوان أو الرابط).
+                var tabQuery by remember { mutableStateOf("") }
                 // v1.2: آخر انهيار مسجّل محلياً (إن وجد) حتى يصوّره
                 // المستخدم ويرسله بدل وصف الانهيار من الذاكرة.
                 var lastCrash by remember(tabsVersion) { mutableStateOf(CrashLog.readLast(ctx)) }
@@ -141,8 +184,52 @@ class MainActivity : ComponentActivity() {
                 }
                 // إعادة تشغيل تبويب بعد زر «إعادة تشغيل» داخله (يفتح
                 // في عملية جديدة فتُطبَّق خيارات فايرفوكس).
+                // v1.3: وإن جاء الطلب من مفتاح VPN في قائمة ⋮ داخل
+                // التبويب، يُبدَّل النفق أولاً (قطع إن كان متصلاً،
+                // وإلا اتصال بأفضل خادم بعد جلب القائمة)، ثم يُعاد
+                // فتح التبويب. القرار من الملف المشترك لا من حالة
+                // الذاكرة المحلية — فحالة الذاكرة قد تكون قديمة إن
+                // أُعيد إنشاء عملية المدير.
                 LaunchedEffect(reopenTabId) {
+                    if (toggleVpnRequested) {
+                        val sharedNow = UnderwaterState.read(ctx)
+                        if (sharedNow.vpnStatus == "connected") {
+                            VpnController.disconnect()
+                            notice = "تم قطع VPN."
+                        } else {
+                            VpnController.loadServers(ctx)
+                            var waited = 0
+                            while (VpnController.servers.isEmpty() && waited < 45) {
+                                delay(1000)
+                                waited++
+                            }
+                            if (VpnController.servers.isNotEmpty()) {
+                                VpnController.connectBest(ctx, onNeedPermission)
+                                notice = "جارٍ الاتصال بأفضل خادم VPN…"
+                            } else {
+                                notice = "تعذّر جلب قائمة خوادم VPN — تحقق من الإنترنت ثم أعد المحاولة."
+                            }
+                        }
+                    }
                     if (reopenTabId in 1..MAX_TABS) openTab(reopenTabId)
+                }
+                // v1.3: الصفحة الرئيسية «فتح آخر تبويب» — فقط عند
+                // تشغيل جديد من المشغّل، لا عند العودة من تبويب
+                // أو عند فتح شاشة من القائمة.
+                LaunchedEffect(Unit) {
+                    if (savedInstanceState == null && reopenTabId == 0 &&
+                        !reconnectRequested && !toggleVpnRequested &&
+                        intent.getStringExtra("open_screen") == null &&
+                        !intent.getBooleanExtra("open_settings", false)
+                    ) {
+                        val s = AppSettings.load(ctx)
+                        if (s.homepage == "last-tab") {
+                            val last = s.lastTabId
+                            if (last in 1..MAX_TABS && TabStore.find(ctx, last) != null) {
+                                openTab(last)
+                            }
+                        }
+                    }
                 }
                 LaunchedEffect(reconnectRequested) {
                     if (!reconnectRequested) return@LaunchedEffect
@@ -160,6 +247,56 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // v1.3: فتح رابط من السجل/الإشارات في تبويب — يعيد
+                // استخدام تبويب يحمل الرابط نفسه، وإلا ينشئ تبويباً
+                // جديداً إن وُجدت خانة فارغة.
+                val openUrlInTab: (String) -> Unit = { url ->
+                    val existing = TabStore.load(ctx).firstOrNull { it.url == url }
+                    if (existing != null) {
+                        openTab(existing.id)
+                    } else {
+                        val nid = TabStore.nextFreeId(ctx)
+                        if (nid == null) {
+                            notice = "لا توجد خانة تبويب فارغة (الحد $MAX_TABS)."
+                        } else {
+                            val created = TabRecord(
+                                id = nid, title = url,
+                                url = normalizeUrl(url, appSettings.searchEngine),
+                                proxyMode = ProxyMode.TOR, socksHost = "", socksPort = 1080,
+                                socksUser = "", socksPass = "", uaProfile = "android",
+                                language = appSettings.defaultLanguage,
+                                resistFingerprinting = true, trackingProtection = true,
+                                color = TAB_COLORS[(nid - 1) % TAB_COLORS.size]
+                            )
+                            TabStore.update(ctx, created)
+                            refreshTabs()
+                            openTab(created.id)
+                        }
+                    }
+                }
+                // v1.3: شاشات المدير — الإعدادات والسجل والإشارات
+                // والتنزيلات (تُفتح من قائمة ⋮ داخل التبويب).
+                if (managerScreen == "settings") {
+                    FirefoxSettingsScreen(
+                        ctx = ctx,
+                        onBack = { managerScreen = null },
+                        onSaved = { appSettings = it }
+                    )
+                } else if (managerScreen == "history") {
+                    HistoryScreen(
+                        ctx = ctx,
+                        onBack = { managerScreen = null },
+                        onOpenUrl = { openUrlInTab(it) }
+                    )
+                } else if (managerScreen == "bookmarks") {
+                    BookmarksScreen(
+                        ctx = ctx,
+                        onBack = { managerScreen = null },
+                        onOpenUrl = { openUrlInTab(it) }
+                    )
+                } else if (managerScreen == "downloads") {
+                    DownloadsScreen(ctx = ctx, onBack = { managerScreen = null })
+                } else {
                 Column(
                     Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -302,7 +439,20 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    // التبويبات
+                    // v1.3: نظرة التبويبات — شبكة بعمودين بأسلوب
+                    // فايرفوكس: بطاقة لكل تبويب (عنوان + رابط +
+                    // شارات الوضع وIP والبصمة)، نقرة تفتح، وزر X
+                    // يحذف. البطاقات ليست لقطات حية للصفحات — لقطة
+                    // حية لكل تبويب غير ممكنة عبر العمليات المنفصلة
+                    // في v1.3، وتقول README ذلك بصراحة.
+                    val privateModeOn = remember(tabsVersion) {
+                        FirefoxOptions.load(ctx).privateMode
+                    }
+                    val shownTabs = tabs.filter { tab ->
+                        tabQuery.isBlank() ||
+                            tab.title.contains(tabQuery, ignoreCase = true) ||
+                            tab.url.contains(tabQuery, ignoreCase = true)
+                    }
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -315,67 +465,104 @@ class MainActivity : ComponentActivity() {
                         Button(
                             onClick = { creatingTab = true },
                             enabled = tabs.size < MAX_TABS
-                        ) { Text("تبويب جديد") }
+                        ) { Text("+ تبويب جديد") }
                     }
-                    tabs.forEach { tab ->
-                        Card(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Box(
-                                    Modifier.fillMaxWidth().height(6.dp)
-                                        .background(Color(tab.color))
-                                )
-                                Text(tab.title, style = MaterialTheme.typography.titleMedium)
-                                if (tab.proxyMode == ProxyMode.PROFESSIONAL) {
-                                    Text(
-                                        "احترافي • VPN+Tor",
-                                        color = Color.White,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        modifier = Modifier.background(Color(0xFF6A1B9A))
-                                            .padding(horizontal = 8.dp, vertical = 2.dp)
-                                    )
-                                }
-                                Text(tab.url, style = MaterialTheme.typography.bodySmall)
-                                Text(
-                                    "الوضع: ${proxyModeLabel(tab.proxyMode)}" +
-                                        if (tab.proxyMode == ProxyMode.TOR) " (المنفذ ${tabTorPort(tab.id)})" else "" +
-                                        " • IP: ${tabIps[tab.id] ?: "—"}",
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                                if (tab.socksUser.isNotBlank()) {
-                                    Text(
-                                        "تنبيه: بيانات SOCKS محفوظة لكن Gecko لا يدعم مصادقة " +
-                                            "SOCKS5 — لن تُستخدم في v1.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = Color(0xFFB26A00)
-                                    )
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(onClick = { openTab(tab.id) }) { Text("فتح") }
-                                    OutlinedButton(onClick = { checkTabIp(tab) }) { Text("فحص IP") }
-                                    OutlinedButton(onClick = { editingTab = tab }) { Text("تعديل") }
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(onClick = {
-                                        val nid = TabStore.nextFreeId(ctx)
-                                        if (nid == null) {
-                                            notice = "وصلت للحد الأقصى: $MAX_TABS تبويبات."
-                                        } else {
-                                            val copy = tab.copy(
-                                                id = nid,
-                                                title = tab.title + " (نسخة)",
-                                                color = TAB_COLORS[(nid - 1) % TAB_COLORS.size]
+                    OutlinedTextField(
+                        value = tabQuery,
+                        onValueChange = { tabQuery = it },
+                        label = { Text("بحث في التبويبات (بالعنوان أو الرابط)") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    if (shownTabs.isEmpty() && tabQuery.isNotBlank()) {
+                        Text("لا توجد تبويبات مطابقة للبحث.", style = MaterialTheme.typography.bodyMedium)
+                    }
+                    shownTabs.chunked(2).forEach { rowTabs ->
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            rowTabs.forEach { tab ->
+                                Card(Modifier.weight(1f)) {
+                                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Box(
+                                            Modifier.fillMaxWidth().height(6.dp)
+                                                .background(Color(tab.color))
+                                        )
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                tab.title,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                modifier = Modifier.weight(1f)
                                             )
-                                            TabStore.update(ctx, copy)
-                                            refreshTabs()
+                                            OutlinedButton(onClick = { deletingTab = tab }) { Text("✕") }
                                         }
-                                    }) { Text("نسخ") }
-                                    OutlinedButton(onClick = {
-                                        TabStore.deleteProfile(ctx, tab.id)
-                                        notice = "تم مسح بيانات التبويب ${tab.id} (كوكيز وتخزين وملف التعريف)."
-                                    }) { Text("مسح بيانات التبويب") }
-                                    OutlinedButton(onClick = { deletingTab = tab }) { Text("حذف") }
+                                        if (privateModeOn) {
+                                            Text(
+                                                "خاص",
+                                                color = Color.White,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                modifier = Modifier.background(Color(0xFF424242))
+                                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                        if (tab.proxyMode == ProxyMode.PROFESSIONAL) {
+                                            Text(
+                                                "احترافي • VPN+Tor",
+                                                color = Color.White,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                modifier = Modifier.background(Color(0xFF6A1B9A))
+                                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                        Text(tab.url, style = MaterialTheme.typography.bodySmall)
+                                        Text(
+                                            "الوضع: ${proxyModeLabel(tab.proxyMode)}" +
+                                                if (tab.proxyMode == ProxyMode.TOR) " (المنفذ ${tabTorPort(tab.id)})" else "" +
+                                                " • IP: ${tabIps[tab.id] ?: "—"}",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                        if (tab.socksUser.isNotBlank()) {
+                                            Text(
+                                                "تنبيه: بيانات SOCKS محفوظة لكن Gecko لا يدعم مصادقة " +
+                                                    "SOCKS5 — لن تُستخدم في v1.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = Color(0xFFB26A00)
+                                            )
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Button(onClick = { openTab(tab.id) }) { Text("فتح") }
+                                            OutlinedButton(onClick = { editingTab = tab }) { Text("تعديل") }
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedButton(onClick = { checkTabIp(tab) }) { Text("فحص IP") }
+                                            OutlinedButton(onClick = {
+                                                val nid = TabStore.nextFreeId(ctx)
+                                                if (nid == null) {
+                                                    notice = "وصلت للحد الأقصى: $MAX_TABS تبويبات."
+                                                } else {
+                                                    val copy = tab.copy(
+                                                        id = nid,
+                                                        title = tab.title + " (نسخة)",
+                                                        color = TAB_COLORS[(nid - 1) % TAB_COLORS.size]
+                                                    )
+                                                    TabStore.update(ctx, copy)
+                                                    refreshTabs()
+                                                }
+                                            }) { Text("نسخ") }
+                                        }
+                                        OutlinedButton(onClick = {
+                                            TabStore.deleteProfile(ctx, tab.id)
+                                            notice = "تم مسح بيانات التبويب ${tab.id} (كوكيز وتخزين وملف التعريف)."
+                                        }) { Text("مسح بيانات التبويب") }
+                                    }
                                 }
                             }
+                            if (rowTabs.size == 1) Box(Modifier.weight(1f))
                         }
                     }
 
@@ -391,9 +578,15 @@ class MainActivity : ComponentActivity() {
                             "الوضع الاحترافي (v1.1) يدمج VPN + Tor + بصمة مشددة في تبويب " +
                             "واحد، لكنه لا يقبل SOCKS5 مخصصاً (إعداد بروكسي واحد لكل " +
                             "محرك)، وهو أبطأ بقفزتين (VPN ثم Tor)، وتدوير VPN يبدّل IP " +
-                            "المتصفح كله وليس تبويباً واحداً.",
+                            "المتصفح كله وليس تبويباً واحداً. " +
+                            "v1.3: نظرة تبويبات شبكية، وقائمة ⋮ داخل التبويب " +
+                            "(مشاركة، بحث في الصفحة عبر API حقيقي، موقع سطح " +
+                            "مكتب حي، إشارات وسجل وتنزيلات)، وشاشة إعدادات " +
+                            "كاملة. لا مزامنة ولا متجر إضافات ولا ترجمات ولا " +
+                            "ملخصات صفحات — انظر أسفل شاشة الإعدادات.",
                         style = MaterialTheme.typography.bodySmall
                     )
+                }
                 }
 
                 if (showFirefoxOptions) {
@@ -405,6 +598,7 @@ class MainActivity : ComponentActivity() {
                 if (editingTab != null) {
                     TabEditDialog(
                         tab = editingTab!!,
+                        searchEngine = appSettings.searchEngine,
                         onDismiss = { editingTab = null },
                         onSave = { updated ->
                             TabStore.update(ctx, updated)
@@ -420,10 +614,11 @@ class MainActivity : ComponentActivity() {
                             id = nid, title = "التبويب $nid", url = "https://duckduckgo.com",
                             proxyMode = ProxyMode.TOR, socksHost = "", socksPort = 1080,
                             socksUser = "", socksPass = "", uaProfile = "android",
-                            language = "ar", resistFingerprinting = true,
+                            language = appSettings.defaultLanguage, resistFingerprinting = true,
                             trackingProtection = true, color = TAB_COLORS[(nid - 1) % TAB_COLORS.size]
                         ),
                         isNew = true,
+                        searchEngine = appSettings.searchEngine,
                         onDismiss = { creatingTab = false },
                         onSave = { created ->
                             TabStore.update(ctx, created)
@@ -460,6 +655,7 @@ class MainActivity : ComponentActivity() {
 fun TabEditDialog(
     tab: TabRecord,
     isNew: Boolean = false,
+    searchEngine: String = "duckduckgo",
     onDismiss: () -> Unit,
     onSave: (TabRecord) -> Unit
 ) {
@@ -579,7 +775,7 @@ fun TabEditDialog(
                 onSave(
                     tab.copy(
                         title = title.ifBlank { "التبويب ${tab.id}" },
-                        url = normalizeUrl(url),
+                        url = normalizeUrl(url, searchEngine),
                         proxyMode = mode,
                         socksHost = socksHost.trim(),
                         socksPort = port ?: 1080,
@@ -684,5 +880,25 @@ fun FirefoxOptionsDialog(
         dismissButton = {
             OutlinedButton(onClick = onDismiss) { Text("إلغاء") }
         }
+    )
+}
+
+/** نسخة مكبّرة/مصغّرة من أنماط النص الافتراضية لحجم نص
+ * واجهة المدير (v1.3 — إعداد إمكانية الوصول). تُطبَّق على
+ * المدير فقط؛ نص صفحات الويب لا يتحكم به GeckoView من هنا. */
+internal fun scaledTypography(scale: Float): Typography {
+    val base = Typography()
+    return base.copy(
+        headlineMedium = base.headlineMedium.copy(fontSize = base.headlineMedium.fontSize * scale),
+        headlineSmall = base.headlineSmall.copy(fontSize = base.headlineSmall.fontSize * scale),
+        titleLarge = base.titleLarge.copy(fontSize = base.titleLarge.fontSize * scale),
+        titleMedium = base.titleMedium.copy(fontSize = base.titleMedium.fontSize * scale),
+        titleSmall = base.titleSmall.copy(fontSize = base.titleSmall.fontSize * scale),
+        bodyLarge = base.bodyLarge.copy(fontSize = base.bodyLarge.fontSize * scale),
+        bodyMedium = base.bodyMedium.copy(fontSize = base.bodyMedium.fontSize * scale),
+        bodySmall = base.bodySmall.copy(fontSize = base.bodySmall.fontSize * scale),
+        labelLarge = base.labelLarge.copy(fontSize = base.labelLarge.fontSize * scale),
+        labelMedium = base.labelMedium.copy(fontSize = base.labelMedium.fontSize * scale),
+        labelSmall = base.labelSmall.copy(fontSize = base.labelSmall.fontSize * scale)
     )
 }

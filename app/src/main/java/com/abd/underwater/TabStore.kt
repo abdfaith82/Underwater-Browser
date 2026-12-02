@@ -163,6 +163,14 @@ object TabStore {
         save(ctx, tabs)
         deleteProfile(ctx, id)
     }
+
+    /** يمسح كل التبويبات وملفات تعريفها (خيار «إغلاق التبويبات
+     * عند الخروج» في الإعدادات). */
+    fun clearAll(ctx: Context) {
+        val tabs = load(ctx)
+        save(ctx, emptyList())
+        tabs.forEach { deleteProfile(ctx, it.id) }
+    }
 }
 
 /** حالة مشتركة بين كل العمليات عبر ملف JSON واحد (بدل
@@ -175,6 +183,9 @@ object UnderwaterState {
         val vpnStatus: String = "disconnected",
         val vpnDetail: String = "",
         val vpnServer: String = "",
+        /** IP العام الحالي عبر VPN (يُكتب من عملية المدير عند الاتصال
+         * ليقرأه التبويب في قائمته دون الاعتماد على حالة في الذاكرة). */
+        val vpnIp: String = "",
         val killSwitch: Boolean = false,
         val vpnDropped: Boolean = false,
         val torRunning: Boolean = false,
@@ -191,6 +202,7 @@ object UnderwaterState {
                 vpnStatus = o.optString("vpnStatus", "disconnected"),
                 vpnDetail = o.optString("vpnDetail", ""),
                 vpnServer = o.optString("vpnServer", ""),
+                vpnIp = o.optString("vpnIp", ""),
                 killSwitch = o.optBoolean("killSwitch", false),
                 vpnDropped = o.optBoolean("vpnDropped", false),
                 torRunning = o.optBoolean("torRunning", false),
@@ -205,6 +217,7 @@ object UnderwaterState {
                 put("vpnStatus", s.vpnStatus)
                 put("vpnDetail", s.vpnDetail)
                 put("vpnServer", s.vpnServer)
+                put("vpnIp", s.vpnIp)
                 put("killSwitch", s.killSwitch)
                 put("vpnDropped", s.vpnDropped)
                 put("torRunning", s.torRunning)

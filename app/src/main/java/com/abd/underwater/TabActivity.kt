@@ -1,11 +1,19 @@
 package com.abd.underwater
 
+import android.app.DownloadManager
+import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
+import android.provider.Settings
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,9 +24,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -38,6 +48,7 @@ import org.mozilla.geckoview.GeckoRuntimeSettings
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.WebResponse
 import java.io.File
 
 class Tab1Activity : TabActivity()
@@ -173,6 +184,85 @@ open class TabActivity : ComponentActivity() {
                     TabStore.update(ctx, tab)
                 }
             }
+
+            /**
+             * تنزيل حقيقي (v1.3) — تم التحقق من وجود
+             * onExternalResponse في GeckoView 141 من ملف classes
+             * في الـ AAR نفسه.
+             *
+             * إن كان المحتوى يطلب تطبيقاً خارجياً يُفتح بنية عرض.
+             * وإلا يُبثّ جسم الاستجابة (عبر بروكسي التبويب نفسه —
+             * Tor أو SOCKS5 أو VPN) إلى مجلد التنزيلات عبر
+             * MediaStore، ويُسجَّل في سجل التنزيلات. وإن لم يأتِ
+             * جسم قابل للبث، يعيد مدير تنزيلات النظام جلب الرابط
+             * عبر شبكة النظام (لا عبر بروكسي التبويب) — وتُذكر
+             * الطريقة في السجل بصراحة.
+             */
+            override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
+                val uri = response.uri ?: return
+                if (response.requestExternalApp) {
+                    runCatching {
+                        ctx.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse(uri))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
+                    return
+                }
+                val body = response.body
+                if (body == null) {
+                    runCatching {
+                        val name = downloadFileName(uri)
+                        val dm = ctx.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                        val req = DownloadManager.Request(Uri.parse(uri))
+                            .setTitle(name)
+                            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                            .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
+                        dm.enqueue(req)
+                        DownloadStore.record(
+                            ctx,
+                            DownloadRecord(name, uri, "", -1, System.currentTimeMillis(), "download-manager")
+                        )
+                    }
+                    return
+                }
+                Thread {
+                    runCatching {
+                        val name = downloadFileName(uri)
+                        val values = ContentValues().apply {
+                            put(MediaStore.Downloads.DISPLAY_NAME, name)
+                            put(MediaStore.Downloads.MIME_TYPE, mimeTypeForName(name))
+                            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                        }
+                        val resolver = ctx.contentResolver
+                        val outUri = resolver.insert(
+                            MediaStore.Downloads.EXTERNAL_CONTENT_URI, values
+                        )
+                        var size = -1L
+                        if (outUri != null) {
+                            resolver.openOutputStream(outUri)?.use { out ->
+                                body.copyTo(out)
+                            }
+                            runCatching {
+                                resolver.openFileDescriptor(outUri, "r")?.use { pfd ->
+                                    size = pfd.statSize
+                                }
+                            }
+                        }
+                        runCatching { body.close() }
+                        DownloadStore.record(
+                            ctx,
+                            DownloadRecord(
+                                name, uri, outUri?.toString() ?: "",
+                                size, System.currentTimeMillis(), "streamed"
+                            )
+                        )
+                    }.onFailure {
+                        runCatching { body.close() }
+                        Log.e("Underwater", "download failed for $uri", it)
+                    }
+                }.start()
+            }
         }
         s.navigationDelegate = object : GeckoSession.NavigationDelegate {
             override fun onLocationChange(
@@ -185,6 +275,9 @@ open class TabActivity : ComponentActivity() {
                     currentUrl = url
                     tab.url = url
                     TabStore.update(ctx, tab)
+                    // v1.3: سجل التصفح (يتجاهل التكرار المتتالي
+                    // لنفس الرابط داخل السجل نفسه).
+                    HistoryStore.record(ctx, currentTitle, url)
                 }
             }
 
@@ -199,10 +292,74 @@ open class TabActivity : ComponentActivity() {
                 var addressText by remember { mutableStateOf(tab.url) }
                 var tabIp by remember { mutableStateOf("…") }
                 var shared by remember { mutableStateOf(UnderwaterState.read(ctx)) }
+                // v1.3: قائمة ⋮ بأسلوب فايرفوكس + بحث في الصفحة +
+                // مفتاح موقع سطح المكتب.
+                var showMenu by remember { mutableStateOf(false) }
+                var findActive by remember { mutableStateOf(false) }
+                var findQuery by remember { mutableStateOf("") }
+                var findStatus by remember { mutableStateOf("") }
+                var desktopMode by remember { mutableStateOf(tab.uaProfile == "desktop") }
+                var bookmarkNotice by remember { mutableStateOf("") }
+                var extCount by remember { mutableStateOf(-1) }
                 val goToUrl: (String) -> Unit = { raw ->
-                    val target = normalizeUrl(raw)
+                    val target = normalizeUrl(raw, AppSettings.load(ctx).searchEngine)
                     addressText = target
                     s.loadUri(target)
+                }
+                // عدد الإضافات المثبتة من وحدة تحكم الإضافات
+                // الحقيقية (WebExtensionController.list — تم
+                // التحقق من وجودها في AAR 141). لا إضافات مدمجة
+                // في Underwater، فالعدد المتوقع 0 — والصف يقول
+                // ذلك بصراحة بدل ادّعاء متجر.
+                LaunchedEffect(showMenu) {
+                    if (showMenu && extCount < 0) {
+                        runCatching {
+                            runtime.webExtensionController.list().accept { v ->
+                                extCount = (v as? List<*>)?.size ?: 0
+                            }
+                        }.onFailure { extCount = 0 }
+                    }
+                }
+                // البحث في الصفحة — API حقيقي في GeckoView 141:
+                // SessionFinder.find(query, flags) مع ثوابت
+                // FINDER_FIND_FORWARD/BACKWARDS (تم التحقق من
+                // قيمها في الـ AAR: FORWARD=0 و BACKWARDS=1).
+                // كل استدعاء بنفس الاستعلام ينتقل للنتيجة التالية.
+                val runFind: (Int) -> Unit = { flags ->
+                    if (findQuery.isBlank()) {
+                        findStatus = "اكتب كلمة للبحث عنها."
+                    } else {
+                        s.finder.setDisplayFlags(GeckoSession.FINDER_DISPLAY_HIGHLIGHT_ALL)
+                        runCatching {
+                            s.finder.find(findQuery, flags).then({ res ->
+                                if (res == null || !res.found) {
+                                    findStatus = "لا نتائج لـ «$findQuery»"
+                                } else {
+                                    findStatus = "النتيجة ${res.current + 1} من ${res.total}"
+                                }
+                            }, { _ ->
+                                findStatus = "تعذّر البحث في الصفحة."
+                            })
+                        }.onFailure { findStatus = "تعذّر البحث في الصفحة." }
+                    }
+                }
+                // موقع سطح المكتب — تبديل حي لإعدادات الجلسة
+                // (userAgentMode + userAgentOverride ثم إعادة
+                // تحميل)، ويُحفظ في سجل التبويب.
+                val applyDesktop: (Boolean) -> Unit = { on ->
+                    desktopMode = on
+                    if (on) {
+                        s.settings.userAgentMode = GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+                        s.settings.userAgentOverride =
+                            "Mozilla/5.0 (X11; Linux x86_64; rv:141.0) Gecko/20100101 Firefox/141.0"
+                        tab.uaProfile = "desktop"
+                    } else {
+                        s.settings.userAgentMode = GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+                        s.settings.userAgentOverride = null
+                        tab.uaProfile = "android"
+                    }
+                    TabStore.update(ctx, tab)
+                    s.reload()
                 }
                 // IP الخروج الفعلي لهذا التبويب عبر مسار شبكته نفسه
                 LaunchedEffect(tab.id) {
@@ -253,6 +410,7 @@ open class TabActivity : ComponentActivity() {
                                 )
                                 android.os.Process.killProcess(android.os.Process.myPid())
                             }) { Text("إعادة تشغيل") }
+                            OutlinedButton(onClick = { showMenu = true }) { Text("⋮") }
                             OutlinedTextField(
                                 value = addressText,
                                 onValueChange = { addressText = it },
@@ -304,6 +462,43 @@ open class TabActivity : ComponentActivity() {
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                             )
                         }
+                        if (bookmarkNotice.isNotEmpty()) {
+                            Text(
+                                bookmarkNotice,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                            )
+                        }
+                        if (findActive) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = findQuery,
+                                    onValueChange = { findQuery = it },
+                                    modifier = Modifier.weight(1f),
+                                    singleLine = true,
+                                    label = { Text("البحث في الصفحة") }
+                                )
+                                Button(onClick = { runFind(GeckoSession.FINDER_FIND_FORWARD) }) { Text("بحث") }
+                                OutlinedButton(onClick = { runFind(GeckoSession.FINDER_FIND_BACKWARDS) }) { Text("السابق") }
+                                OutlinedButton(onClick = {
+                                    runCatching { s.finder.clear() }
+                                    findActive = false
+                                    findQuery = ""
+                                    findStatus = ""
+                                }) { Text("✕") }
+                            }
+                            if (findStatus.isNotEmpty()) {
+                                Text(
+                                    findStatus,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                         AndroidView(
                             factory = { c -> GeckoView(c).also { it.setSession(s) } },
                             modifier = Modifier.fillMaxWidth().weight(1f)
@@ -342,6 +537,144 @@ open class TabActivity : ComponentActivity() {
                             }
                         }
                     }
+                    // v1.3: قائمة ⋮ السفلية بأسلوب فايرفوكس.
+                    if (showMenu) {
+                        val vpnLine = when (shared.vpnStatus) {
+                            "connected" -> "متصل عبر ${shared.vpnServer} • IP: ${shared.vpnIp.ifEmpty { "—" }}"
+                            "connecting" -> "جارٍ الاتصال…"
+                            else -> "غير متصل"
+                        }
+                        val openManagerScreen: (String?) -> Unit = { screen ->
+                            val intent = Intent(ctx, MainActivity::class.java)
+                                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                            if (screen != null) intent.putExtra("open_screen", screen)
+                            startActivity(intent)
+                        }
+                        Box(
+                            Modifier.fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.45f))
+                                .clickable { showMenu = false }
+                        ) {
+                            Card(
+                                Modifier.align(Alignment.BottomCenter)
+                                    .fillMaxWidth().padding(8.dp)
+                            ) {
+                                Column(
+                                    Modifier.padding(12.dp)
+                                        .verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceEvenly
+                                    ) {
+                                        OutlinedButton(onClick = { s.goBack(); showMenu = false }, enabled = canBack) { Text("رجوع") }
+                                        OutlinedButton(onClick = { s.goForward(); showMenu = false }, enabled = canFwd) { Text("تقدم") }
+                                        OutlinedButton(onClick = {
+                                            val send = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_TEXT, currentUrl)
+                                            }
+                                            startActivity(Intent.createChooser(send, "مشاركة الرابط"))
+                                            showMenu = false
+                                        }) { Text("مشاركة") }
+                                        OutlinedButton(onClick = { s.reload(); showMenu = false }) { Text("تحديث") }
+                                    }
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text("VPN", style = MaterialTheme.typography.titleMedium)
+                                            Text(vpnLine, style = MaterialTheme.typography.bodySmall)
+                                            Text(
+                                                "مفتاح VPN يبدّل نفق المتصفح كله — يُنفَّذ " +
+                                                    "من المدير ثم يُعاد فتح التبويب.",
+                                                style = MaterialTheme.typography.bodySmall
+                                            )
+                                        }
+                                        Button(onClick = {
+                                            showMenu = false
+                                            startActivity(
+                                                Intent(ctx, MainActivity::class.java)
+                                                    .putExtra("toggle_vpn", true)
+                                                    .putExtra("reopen_tab_id", tabId)
+                                                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                                            )
+                                            finish()
+                                        }) {
+                                            Text(if (shared.vpnStatus == "connected") "قطع" else "تشغيل")
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            val added = BookmarkStore.add(ctx, currentTitle, currentUrl)
+                                            bookmarkNotice = if (added) "تم حفظ الصفحة في الإشارات."
+                                            else "الصفحة محفوظة مسبقاً في الإشارات."
+                                            showMenu = false
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { Text("حفظ الصفحة في الإشارات") }
+                                    OutlinedButton(
+                                        onClick = { findActive = true; showMenu = false },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { Text("البحث في الصفحة") }
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("موقع سطح المكتب", style = MaterialTheme.typography.bodyMedium)
+                                        Switch(
+                                            checked = desktopMode,
+                                            onCheckedChange = { applyDesktop(it) }
+                                        )
+                                    }
+                                    Text(
+                                        "الإضافات — المثبتة: ${if (extCount < 0) "…" else extCount.toString()}",
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    Text(
+                                        "لا يوجد متجر إضافات في GeckoView — الإضافات " +
+                                            "تُثبَّت فقط مدمجة في التطبيق أو من ملف .xpi، " +
+                                            "ولا يثبّت هذا الإصدار من متجر AMO.",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceEvenly
+                                    ) {
+                                        OutlinedButton(onClick = { openManagerScreen("history") }) { Text("السجل") }
+                                        OutlinedButton(onClick = { openManagerScreen("bookmarks") }) { Text("الإشارات") }
+                                        OutlinedButton(onClick = { openManagerScreen("downloads") }) { Text("التنزيلات") }
+                                        OutlinedButton(onClick = {
+                                            runCatching {
+                                                startActivity(Intent(Settings.ACTION_AUTOFILL_SETTINGS))
+                                            }
+                                            showMenu = false
+                                        }) { Text("كلمات المرور") }
+                                    }
+                                    Text(
+                                        "كلمات المرور تُدار من الملء التلقائي للنظام — " +
+                                            "Underwater لا يخزّن كلمة مرور أبداً.",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                    OutlinedButton(
+                                        onClick = {
+                                            showMenu = false
+                                            openManagerScreen("settings")
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { Text("الإعدادات") }
+                                    OutlinedButton(
+                                        onClick = { showMenu = false },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { Text("إغلاق القائمة") }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -363,12 +696,12 @@ open class TabActivity : ComponentActivity() {
     }
 }
 
-internal fun normalizeUrl(raw: String): String {
+internal fun normalizeUrl(raw: String, engine: String = "duckduckgo"): String {
     val t = raw.trim()
     if (t.isEmpty()) return "https://duckduckgo.com"
     if (t.startsWith("http://") || t.startsWith("https://")) return t
     if (t.contains(".") && !t.contains(" ")) return "https://$t"
-    return "https://duckduckgo.com/?q=" + t.replace(" ", "+")
+    return searchUrl(t, engine)
 }
 
 internal fun buildYaml(tab: TabRecord, profileDir: File, opts: FirefoxOptions): String {

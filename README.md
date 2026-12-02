@@ -6,9 +6,70 @@
 للمتصفح كله مع Kill Switch.
 
 - الحزمة: `com.abd.underwater`
-- الإصدار: 1.2 (versionCode 3)
+- الإصدار: 1.3 (versionCode 4)
 - الواجهة: عربية، Jetpack Compose
 - البناء: GitHub Actions دائماً، لا بناء محلي
+
+## v1.3 — نوافذ فايرفوكس ومميزاته (بشكل هندسي)
+
+بناءً على 3 لقطات من فايرفوكس أندرويد الحقيقي أرسلها عبد (شاشة
+الإعدادات، القائمة السفلية، نظرة التبويبات الشبكية):
+
+- **نظرة التبويبات — شبكة بعمودين** بدل القائمة: بطاقة لكل تبويب
+  (عنوان + رابط + شارات الوضع وIP والبصمة + أيقونة «خاص» عند الوضع
+  الخاص)، نقرة تفتح، زر X يحذف (مع تأكيد)، شارة عدد التبويبات،
+  حقل بحث بالعنوان/الرابط، وزر «+ تبويب جديد». البطاقات ليست
+  لقطات حية للصفحات — لقطة حية لكل تبويب غير ممكنة عبر العمليات
+  المنفصلة في v1.3.
+- **قائمة ⋮ السفلية داخل التبويب** بأسلوب فايرفوكس: رجوع / تقدم /
+  مشاركة (نية مشاركة نظامية بالرابط) / تحديث؛ صف VPN بمفتاح حقيقي
+  (يُبدَّل من المدير ثم يُعاد فتح التبويب) مع الحالة وIP؛ حفظ
+  الصفحة في الإشارات؛ البحث في الصفحة؛ مفتاح موقع سطح المكتب الحي؛
+  صف الإضافات؛ بلاطات السجل / الإشارات / التنزيلات / كلمات المرور؛
+  صف الإعدادات.
+- **شاشة إعدادات كاملة** بترتيب فايرفوكس: عام (الصفحة الرئيسية:
+  مدير/آخر تبويب + محرك البحث Google/DuckDuckGo/Bing لشريط
+  العناوين)، التبويبات (إغلاق يدوي/عند الخروج — يُطبَّق فعلاً عند
+  خروج حقيقي من المدير)، الصفحة الرئيسية (نفس الإعداد)، التخصيص
+  (فاتح/داكن/نظام — يُطبَّق فعلاً)، كلمات المرور والملء التلقائي
+  (يفتحان إعدادات النظام — Underwater لا يخزّن كلمات مرور أبداً)،
+  إمكانية الوصول (حجم نص واجهة المدير فقط)، اللغة (افتراضي
+  التبويبات الجديدة).
+- **إشارات + سجل حقيقيان** (ملفا JSON في filesDir؛ السجل بحد 200
+  إدخال والأحدث أولاً، مع زر مسح؛ النقرة تفتح الرابط في تبويب).
+- **تنزيلات حقيقية**: `ContentDelegate.onExternalResponse`
+  (تم التحقق من وجوده في GeckoView 141 من الـ AAR) يبثّ جسم
+  الاستجابة عبر بروكسي التبويب نفسه إلى مجلد التنزيلات عبر
+  MediaStore ويُسجَّل في سجل التنزيلات؛ وإن لم يأتِ جسم قابل
+  للبث يعيد مدير تنزيلات النظام الجلب عبر شبكة النظام (وتُذكر
+  الطريقة في السجل).
+- **بحث في الصفحة حقيقي**: `SessionFinder.find(query, flags)`
+  مع ثوابت `FINDER_FIND_FORWARD=0` / `BACKWARDS=1` (تم التحقق من
+  قيمها في الـ AAR) + عدّاد «النتيجة N من M» وزر السابق ومسح
+  التمييز — بلا أي حقن JavaScript.
+- **موقع سطح المكتب حي**: يبدّل `userAgentMode` و
+  `userAgentOverride` في إعدادات الجلسة ويعيد التحميل، ويُحفظ في
+  سجل التبويب.
+- **الإضافات**: الصف يقرأ العدد الحقيقي من
+  `WebExtensionController.list()` (تم التحقق من وجودها في الـ
+  AAR)؛ لا إضافات مدمجة في Underwater فالعدد 0، والصف يقول
+  بصراحة إنه لا يوجد متجر إضافات في GeckoView.
+
+### v1.3 — Firefox windows and features (English)
+
+Tab overview as a 2-column grid (title/URL/mode+IP+fingerprint
+badges, private badge, X to close, search field, + new tab; cards,
+not live screenshots — not feasible across processes); Firefox-style
+bottom menu sheet in tabs (back/forward/share/refresh, real VPN
+toggle delegated to the manager, bookmark save, real in-page find
+via `SessionFinder`, live desktop-site switch, extensions count
+from `WebExtensionController.list()`, History/Bookmarks/Downloads/
+Passwords tiles, Settings row); full Settings screen in Firefox
+order (homepage, search engine, close-on-exit, theme, system
+Autofill for passwords, manager text size, default language); real
+bookmarks + history (JSON stores, 200-entry cap); real downloads
+via `onExternalResponse` (streamed through the tab's proxy into
+MediaStore, DownloadManager re-fetch fallback recorded honestly).
 
 ## v1.2 — إصلاح الانهيار عند إعادة الفتح
 
@@ -308,3 +369,25 @@ with its own YAML config (different proxy) and its own `--profile`.
   (Bugs 1615292, 1844829) and may be unstable on some devices.
 - The VPN is one tunnel for the whole app; simultaneous per-tab IPs
   come only from Tor or per-tab SOCKS5.
+
+## Honest limits added in v1.3
+
+- No Firefox account / Sync (no Mozilla account in this app); no
+  add-ons store (GeckoView cannot install from AMO — the Extensions
+  row shows the real installed count from `WebExtensionController`,
+  which is 0 in this build); no built-in Translations or Page
+  summaries (Firefox-app AI features, not engine features); no
+  password storage anywhere in Underwater (system Autofill only).
+- Tab cards in the overview grid are not live screenshots.
+- Downloads streamed through the tab go through that tab's proxy
+  (Tor/SOCKS5/VPN); the DownloadManager fallback re-fetch uses the
+  system network instead — each download record states which path
+  was used. Gecko does not send the original filename in
+  `WebResponse`, so the filename is derived from the URL.
+- The VPN toggle in the tab menu is delegated to the manager and
+  the tab reopens — the tunnel is owned by the manager process.
+- "Close tabs on exit" only clears tabs on a real exit from the
+  manager (back press after a launcher start), not on internal
+  manager recreation.
+- Text size in Settings applies to the manager UI only; GeckoView
+  exposes no web-page text zoom from here.

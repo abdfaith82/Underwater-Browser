@@ -369,7 +369,14 @@ object VpnController {
                 c.inputStream.bufferedReader().use { it.readText().trim() }
             }.getOrNull().orEmpty()
             if (ip.matches(Regex("[0-9a-fA-F:.]{7,45}"))) {
-                withContext(Dispatchers.Main) { publicIp = ip }
+                withContext(Dispatchers.Main) {
+                    publicIp = ip
+                    // v1.3: يُكتب IP العام في الملف المشترك حتى تقرأه
+                    // عمليات التبويبات (صف VPN في قائمة ⋮).
+                    appCtx?.let { c ->
+                        UnderwaterState.update(c) { s -> s.copy(vpnIp = ip) }
+                    }
+                }
             }
         }
     }
