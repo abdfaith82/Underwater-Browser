@@ -1,0 +1,169 @@
+# Underwater — متصفح أندرويد على نواة فايرفوكس الحقيقية
+
+متصفح أندرويد أصلي مبني على **GeckoView 141** (محرك فايرفوكس الحقيقي)،
+وفيه كل تبويب بيئة منفصلة فعلاً: عملية أندرويد خاصة، ملف تعريف
+(profile) خاص، بروكسي خاص، وبصمة خاصة فيه — إضافة إلى VPN مدمج
+للمتصفح كله مع Kill Switch.
+
+- الحزمة: `com.abd.underwater`
+- الإصدار: 1.0 (versionCode 1)
+- الواجهة: عربية، Jetpack Compose
+- البناء: GitHub Actions دائماً، لا بناء محلي
+
+## البنية
+
+### لماذا عملية لكل تبويب؟
+
+GeckoView لا يملك أي API للبروكسي لكل جلسة/تبويب، ولا يسمح بأكثر
+من `GeckoRuntime` واحد في العملية الواحدة (موثق في javadoc موزيلا
+وBug 1615292). إعدادات البروكسي (`network.proxy.*`) تُضبط فقط عبر
+ملف YAML عند إنشاء المحرك وتسري على المحرك كله. لذلك الطريقة
+الوحيدة لتبويبات بـ IP مختلفة في نفس اللحظة هي:
+
+- **عملية أندرويد منفصلة لكل تبويب** (`android:process=":tabN"`)
+- كل عملية تنشئ `GeckoRuntime` خاصاً بها بملف YAML خاص (`configFilePath`)
+  يشير إلى بروكسي مختلف وملف تعريف (`--profile`) مستقل
+
+هذا هو تصميم v1 — وليس ادعاءً بأن بروكسي كل تبويب يعمل في عملية واحدة.
+
+### التبويبات (حد أقصى 6)
+
+كل تبويب له سجل في `tabs.json`: الاسم، الرابط، وضع البروكسي
+(DIRECT / TOR / SOCKS5 / VPN_ONLY)، مضيف ومنفذ SOCKS5، بصمة
+وكيل المستخدم، اللغة، مقاومة البصمة، حماية التتبع، واللون.
+
+- **DIRECT**: بلا بروكسي (يمر عبر VPN الكامل إن كان متصلاً، وإلا مباشرة).
+- **TOR**: بروكسي SOCKS إلى شيطان Tor المضمّن على المنفذ `9049+N`
+  (التبويب 1 → 9050 … التبويب 6 → 9055) مع `socks_remote_dns=true`.
+  تيارات كل منفذ معزولة في Tor فتأخذ دوائر مختلفة وبالتالي IP خروج
+  مختلفاً غالباً.
+- **SOCKS5**: مضيف ومنفذ يدخلهما المستخدم (بلا مصادقة — انظر الحدود).
+- **VPN_ONLY**: بلا بروكسي، يعتمد على نفق VPN الكامل فقط.
+
+العزل الحقيقي للكوكيز والتخزين وتسجيلات الدخول يأتي من ملف التعريف
+المنفصل لكل عملية (`files/gecko-profile-tabN`).
+
+البصمة لكل تبويب (حقيقية، على مستوى المحرك):
+`privacy.resistFingerprinting` و`intl.accept_languages` في YAML،
+إضافة إلى `userAgentOverride` في إعدادات الجلسة (فايرفوكس أندرويد
+الافتراضي، أو سطح مكتب، أو متغير أندرويد مختلف لكل تبويب).
+
+### VPN المدمج + Kill Switch
+
+- محرك OpenVPN3 المضمّن (tim06) + خوادم VPNGate المجانية
+  (`vpngate.net/api/iphone/` مع مرآة jsDelivr احتياطاً).
+- **نفق واحد للمتصفح كله** — أندرويد يسمح بنفق VPN واحد فقط على
+  مستوى الجهاز كله، فلا يوجد «VPN لكل تبويب».
+- اتصال بأفضل خادم حسب النقاط، تدوير IP (عشوائي من أفضل 30 وبعنوان
+  مختلف)، وعرض IP العام الحالي عبر `api.ipify.org`.
+- **Kill Switch داخل التطبيق**: إن انقطع النفق فجأة أثناء تفعيل
+  المفتاح، تُحجب واجهة التصفح في كل تبويب بشاشة كاملة
+  «VPN انقطع — التصفح متوقف» مع زر إعادة اتصال، ولا يعود التطبيق
+  للاتصال المباشر بصمت أبداً. والـ Kill Switch الحقيقي في أندرويد
+  هو خيار النظام «Always-on VPN + حظر الاتصالات بدون VPN» — وفي
+  التطبيق زر يفتح إعدادات VPN في النظام لتفعيله.
+
+### Tor المضمّن
+
+شيطان Tor واحد (tor-android 0.4.8.22) في العملية الرئيسية يستمع
+على 6 منافذ SOCKS (9050–9055). زر «اختبر المنافذ» يجلب IP الخروج
+عبر كل منفذ بدون متصفح ليثبت العزل قبل فتح التبويبات.
+
+## حدود صادقة في v1
+
+- **6 تبويبات كحد أقصى** — كل تبويب محرك GeckoView كامل في عملية
+  منفصلة فيستهلك ذاكرة كبيرة؛ أكثر من ذلك يخاطر بقتل النظام للعمليات.
+- **مصادقة SOCKS5 غير مدعومة**: Gecko لا يملك أي تفضيل لاسم مستخدم
+  وكلمة مرور SOCKS. إن أدخل المستخدم بيانات، تُحفظ وتظهر تحذيراً
+  واضحاً بأنها لن تُستخدم في v1 — ولا تُسقط بصمت.
+- **Tor بطيء ومحجوب أحياناً**: الاتصال الأول 30–60 ثانية، وCloudflare
+  ومواقع كثيرة تحجب مخارج Tor أو تتحداها.
+- **دائرة مختلفة ≠ IP مختلف مضمون**: قد تختار دائرتا Tor نفس عقدة
+  الخروج صدفة؛ التطبيق يعرض IP الفعلي لكل تبويب حتى يقارنه المستخدم.
+- **البروكسيات العامة المجانية غير آمنة للجلسات المسجّلة** (38% منها
+  عدّل المحتوى في دراسة NDSS 2018) — للصفحات العامة فقط، أبداً
+  للحسابات وكلمات المرور.
+- **تعدد عمليات GeckoView غير مدعوم رسمياً من Mozilla** (Bug 1615292
+  وBug 1844829) وقد يكون غير مستقر على بعض الأجهزة — v1 يبنيه كما
+  أثبت النموذج الأولي (Tor-Tab-Prototype) أنه يبني ويعمل، والاختبار
+  على الهاتف هو الحكم النهائي.
+- **VPN نفق واحد** للمتصفح كله؛ IP مختلف لكل تبويب في نفس اللحظة
+  يأتي فقط من Tor أو من SOCKS5 خاص بكل تبويب.
+
+## اختبار الهاتف
+
+1. شغّل Tor من البطاقة وانتظر «متصل — Tor جاهز»، ثم «اختبر المنافذ»
+   وتأكد أن المنافذ الستة تعطي IPs مختلفة.
+2. افتح تبويبين بوضع Tor على `https://api.ipify.org` وقارن الرقمين —
+   يجب أن يختلفا في نفس اللحظة.
+3. فعّل VPN (اتصال)، وتأكد أن IP العام تغيّر؛ ثم فعّل Kill Switch
+   واقطع VPN (أو بدّل الشبكة) وتأكد من ظهور شاشة «VPN انقطع».
+4. أنشئ تبويب SOCKS5 ببروكسي تعرفه وتأكد من ظهور IP البروكسي فيه.
+5. سجّل دخولك في تبويب، ثم افتح تبويباً آخر — يجب ألا يجد تسجيل
+   الدخول (عزل ملفات التعريف).
+
+## البناء
+
+ادفع إلى `main` — يعمل GitHub Actions (`gradle assembleDebug`) ويرفع
+`Underwater.apk` (~190–200 ميغا: GeckoView + Tor + OpenVPN).
+مفتاح التوقيع هو مفتاح التصحيح الشخصي نفسه المستخدم في تطبيقات عبد
+الأخرى (`app/debug.keystore`) فيثبّت التحديث فوق v1.
+
+---
+
+# Underwater — a native Android browser on real GeckoView
+
+A native Android browser built on **GeckoView 141** (the real Firefox
+engine), where every tab is a genuinely separate environment: its own
+Android process, its own profile, its own proxy, and its own
+fingerprint — plus a whole-app VPN with Kill Switch.
+
+- Package: `com.abd.underwater`
+- Version: 1.0 (versionCode 1)
+- UI: Arabic, Jetpack Compose
+- Builds: always on GitHub Actions, never locally
+
+## Architecture
+
+GeckoView has no per-session/per-tab proxy API and allows only one
+`GeckoRuntime` per Android process (Mozilla javadoc, Bug 1615292).
+Proxy prefs (`network.proxy.*`) are set only via a YAML file at engine
+creation and apply to the whole runtime. So the only way to get
+simultaneous different IPs per tab is one Android process per tab
+(`android:process=":tabN"`), each creating its own `GeckoRuntime`
+with its own YAML config (different proxy) and its own `--profile`.
+
+- **Tabs (max 6):** registry in `tabs.json`; modes DIRECT / TOR /
+  SOCKS5 / VPN_ONLY. Tor tab N uses SOCKS port `9049+N` (9050–9055)
+  on one embedded Tor daemon (tor-android 0.4.8.22). Cookies/storage
+  isolation comes from the per-process profile dir.
+- **Fingerprint per tab (real, per runtime):**
+  `privacy.resistFingerprinting`, `intl.accept_languages` in YAML,
+  plus per-tab `userAgentOverride` in session settings.
+- **VPN:** embedded OpenVPN3 engine (tim06) + free VPNGate servers;
+  one tunnel for the whole app (Android allows exactly one VPN
+  tunnel device-wide). Connect to best-score server, rotate IP,
+  public IP via `api.ipify.org`.
+- **Kill Switch:** if the tunnel drops unexpectedly while enabled,
+  every tab shows a full-screen "VPN disconnected — browsing stopped"
+  overlay with a Reconnect button, never silently falling back to
+  direct. The real Android kill switch is the system "Always-on VPN +
+  Block connections without VPN" option (in-app button opens system
+  VPN settings).
+
+## Honest limits in v1
+
+- Max 6 tabs (each is a full Gecko engine in its own process — RAM).
+- SOCKS5 username/password auth is **not supported** by Gecko (no
+  pref exists); credentials are saved and shown with an explicit
+  warning that they are unused in v1 — never silently dropped.
+- Tor is slow (30–60 s first bootstrap) and Tor exits are often
+  blocked/challenged by Cloudflare.
+- Different Tor circuits do not guarantee different exit IPs; the app
+  shows each tab's real IP for comparison.
+- Free public proxies are unsafe for logged-in sessions — public
+  pages only.
+- Multi-process GeckoView is not officially supported by Mozilla
+  (Bugs 1615292, 1844829) and may be unstable on some devices.
+- The VPN is one tunnel for the whole app; simultaneous per-tab IPs
+  come only from Tor or per-tab SOCKS5.
