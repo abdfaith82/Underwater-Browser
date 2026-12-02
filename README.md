@@ -21,8 +21,9 @@ Bug 1615292)، وأندرويد يعيد استخدام عملية `:tabN` عن�
 
 **الإصلاح:**
 - حامل محرك لكل عملية (`TabRuntime`): إعادة استخدام المحرك الحي
-  بدل إنشاء ثانٍ، وإغلاقه بـ `GeckoRuntime.shutdown()` في
-  `onDestroy` مع مسح الحامل حتى لو رمى الإغلاق نفسه.
+  بدل إنشاء ثانٍ، وإغلاقه في `onDestroy` باستدعاء `shutdown()` على
+  نسخة المحرك نفسها (في GeckoView 141 ليست static — تحققنا من
+  الـ AAR بعد فشل أول بناء على استدعاء ثابت).
 - `android:configChanges` على التبويبات الست حتى لا يعيد تدوير
   الهاتف إنشاء النشاط (والمحرك) في العملية نفسها.
 - شبكة أمان: فشل الإنشاء يعرض شاشة خطأ عربية مع زر إعادة تشغيل
@@ -44,7 +45,8 @@ never shut the runtime down. `create()` throws if a runtime is
 already active in the process (one runtime per process), and Android
 reuses the `:tabN` process on reopen — so the second create crashed.
 **Fix:** per-process runtime holder (reuse, don't re-create),
-`GeckoRuntime.shutdown()` in `onDestroy`, `configChanges` on all
+instance `runtime.shutdown()` in `onDestroy` (in GeckoView 141
+`shutdown()` is public but not static — verified against the AAR), `configChanges` on all
 six tab activities, an Arabic error screen instead of crashing, a
 local-only last-crash log + "last error" card, `CLEAR_TOP` on tab
 open, and a double-start guard for Tor.

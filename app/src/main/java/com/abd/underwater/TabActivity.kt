@@ -55,9 +55,12 @@ class Tab6Activity : TabActivity()
  * موزيلا + Bug 1615292)، وأندرويد يعيد استخدام عملية :tabN عند
  * إغلاق التبويب وإعادة فتحه، فكان الإنشاء الثاني غير المشروط ينهار.
  * الحل: إعادة استخدام المحرك الحي بدل إنشاء واحد جديد، وإغلاقه في
- * onDestroy. الثمن الصادق: خيارات YAML المتغيرة (بروكسي/خيارات
- * فايرفوكس) لا تسري على محرك معاد استخدامه حتى زر «إعادة تشغيل»
- * الذي يقتل العملية — الانهيار أهم من التفضيلات القديمة. */
+ * onDestroy باستدعاء النسخة على المحرك نفسه (لاحظ: في GeckoView
+ * 141 دالة shutdown() عامة لكنها ليست static — تحققنا من ملف
+ * classes في الـ AAR نفسه بعد فشل أول بناء على استدعاء ثابت.
+ * الثمن الصادق: خيارات YAML المتغيرة (بروكسي/خيارات فايرفوكس)
+ * لا تسري على محرك معاد استخدامه حتى زر «إعادة تشغيل» الذي يقتل
+ * العملية — الانهيار أهم من التفضيلات القديمة. */
 internal object TabRuntime {
     @Volatile
     var runtime: GeckoRuntime? = null
@@ -353,7 +356,7 @@ open class TabActivity : ComponentActivity() {
         // الحامل حتى لو رمى shutdown نفسه حتى لا يُعاد استخدام
         // محرك ميت. (لا يرمي أبداً للخارج: كله داخل runCatching.)
         if (TabRuntime.runtime != null) {
-            runCatching { GeckoRuntime.shutdown() }
+            runCatching { TabRuntime.runtime?.shutdown() }
             TabRuntime.runtime = null
         }
         super.onDestroy()
