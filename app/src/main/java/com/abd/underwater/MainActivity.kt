@@ -116,11 +116,10 @@ class MainActivity : ComponentActivity() {
                     ?: "wg-import"
                 val text = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
                 val err = WireGuardEngine.saveConfig(ctx, name, text)
-                WireGuardEngine.setImportMessage(
+                WireGuardEngine.importMessage =
                     err ?: "تم استيراد الإعداد «$name» — اضغط «اتصال» بجانبه"
-                )
             }.onFailure {
-                WireGuardEngine.setImportMessage("تعذّر قراءة الملف: ${it.message}")
+                WireGuardEngine.importMessage = "تعذّر قراءة الملف: ${it.message}"
             }
         }
         val onNeedPermission: (Intent) -> Unit = { vpnLauncher.launch(it) }

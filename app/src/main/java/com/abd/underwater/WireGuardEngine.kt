@@ -45,13 +45,12 @@ object WireGuardEngine {
     /** تحذير حقن IncludedApplications من آخر اتصال (قد يكون فارغاً). */
     var lastWarning by mutableStateOf("")
         private set
-    /** رسالة آخر عملية استيراد/حفظ إعداد (تُعرض في الواجهة). */
+    /** رسالة آخر عملية استيراد/حفظ إعداد (تُعرض في الواجهة).
+     * تُكتب من خارج المحرك (مشغّل الاستيراد في MainActivity
+     * وحوار اللصق) فلها مثبّت عام — لا دالة setImportMessage
+     * منفصلة (الـ var المُفوَّض يولّد مثبّتاً بنفس الاسم
+     * فيتعارض معها). */
     var importMessage by mutableStateOf("")
-        private set
-
-    fun setImportMessage(msg: String) {
-        importMessage = msg
-    }
 
     private var backend: GoBackend? = null
     private var tunnel: Tunnel? = null

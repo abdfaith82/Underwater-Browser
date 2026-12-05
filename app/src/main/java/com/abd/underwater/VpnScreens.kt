@@ -169,7 +169,7 @@ fun VpnEnginesSection(
                 Button(onClick = {
                     val err = WireGuardEngine.saveConfig(ctx, pasteName, pasteText)
                     if (err == null) {
-                        WireGuardEngine.setImportMessage("تم حفظ الإعداد «${pasteName.trim()}»")
+                        WireGuardEngine.importMessage = "تم حفظ الإعداد «${pasteName.trim()}»"
                         wgVersion++
                         showWgPaste = false
                     } else {
