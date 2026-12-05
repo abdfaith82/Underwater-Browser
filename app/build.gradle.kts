@@ -10,7 +10,12 @@ android {
 
     defaultConfig {
         applicationId = "com.abd.underwater"
-        minSdk = 26
+        // v1.5: minSdk 29 (كان 26) — مكتبة hev-socks5-tunnel
+        // 2.20.0 تعلن minSdk 29 في manifest الـ AAR، ودمج الـ
+        // manifest يرفض أي أقل منها. أندرويد 10+ (2019) فما فوق؛
+        // هواتف عبد (Infinix HOT 30 أندرويد 13، Galaxy A16
+        // أندرويد 14) أعلى بكثير.
+        minSdk = 29
         targetSdk = 34
         versionCode = 6
         versionName = "1.5"
