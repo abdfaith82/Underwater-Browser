@@ -198,6 +198,9 @@ object VpnController {
     private fun doConnect(ctx: Context, configText: String, displayName: String, gate: GateServer?) {
         appCtx = ctx.applicationContext
         pendingGate = null
+        // v1.5: نفق واحد فقط على الجهاز — أوقف محركات VPN الأخرى
+        // (WireGuard / tun2socks / Mysterium) قبل تشغيل OpenVPN.
+        VpnEngineController.stopOtherEngines(ctx, VpnEngine.OPENVPN)
         val cfg = runCatching { OpenVPNConfigParser.parse(configText) }.getOrNull()
         if (cfg == null || configText.isBlank()) {
             lastError = "bad_config"
@@ -382,14 +385,23 @@ object VpnController {
     }
 
     /** يكتب حالة VPN في الملف المشترك حتى تقرأه عمليات التبويبات
-     * (Kill Switch يعتمد عليه لإيقاف التصفح عند الانقطاع). */
+     * (Kill Switch يعتمد عليه لإيقاف التصفح عند الانقطاع).
+     * v1.5: يملك حقل المحرك أيضاً — OpenVPN متصل/يتصل يعني
+     * المحرك openvpn؛ ومنقطع يعني none فقط إن كان المحرك
+     * الحالي openvpn (حتى لا يمحو ملكية محرك آخر). */
     private fun writeSharedState() {
         val ctx = appCtx ?: return
         UnderwaterState.update(ctx) { s ->
+            val engine = when (VpnState.status) {
+                "connected", "connecting" -> "openvpn"
+                "disconnected" -> if (s.vpnEngine == "openvpn") "none" else s.vpnEngine
+                else -> s.vpnEngine
+            }
             s.copy(
                 vpnStatus = VpnState.status,
                 vpnDetail = VpnState.detail,
-                vpnServer = VpnState.serverName
+                vpnServer = VpnState.serverName,
+                vpnEngine = engine
             )
         }
     }

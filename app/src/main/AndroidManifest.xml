@@ -4,6 +4,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.BIND_VPN_SERVICE" />
     <application
         android:allowBackup="false"
         android:label="Underwater"
@@ -18,11 +19,20 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <!-- كل تبويب في عملية أندرويد منفصلة، ولكل عملية محرك GeckoView
-             خاص بها وملف تعريف (profile) وبروكسي وبصمة خاصة فيه.
+        <!-- v1.5: خدمة VPN الخاصة بـ Underwater (محرك tun2socks).
              خدمة OpenVPN معلنة في manifest مكتبة tim06 نفسها،
-             وخدمة Tor معلنة في manifest مكتبة tor-android — لا تُعاد
-             كتابة أي منهما هنا. -->
+             وخدمة WireGuard (GoBackend$VpnService) معلنة في manifest
+             مكتبة tunnel نفسها، وخدمة Tor معلنة في manifest مكتبة
+             tor-android — لا تُعاد كتابة أي منها هنا. -->
+        <service
+            android:name=".UnderwaterVpnService"
+            android:exported="false"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            android:foregroundServiceType="specialUse">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+        </service>
         <activity android:name=".Tab1Activity" android:process=":tab1" android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" />
         <activity android:name=".Tab2Activity" android:process=":tab2" android:exported="false"

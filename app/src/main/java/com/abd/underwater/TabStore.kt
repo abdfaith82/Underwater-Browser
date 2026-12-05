@@ -189,6 +189,8 @@ object UnderwaterState {
         val killSwitch: Boolean = false,
         val vpnDropped: Boolean = false,
         val torRunning: Boolean = false,
+        /** محرك VPN الحالي الذي يملك النفق: none | openvpn | wireguard | tun2socks | mysterium (v1.5). */
+        val vpnEngine: String = "none",
         /** تدوير VPN عند فتح تبويب احترافي جديد (افتراضي OFF). */
         val rotateProOnOpen: Boolean = false
     )
@@ -206,6 +208,7 @@ object UnderwaterState {
                 killSwitch = o.optBoolean("killSwitch", false),
                 vpnDropped = o.optBoolean("vpnDropped", false),
                 torRunning = o.optBoolean("torRunning", false),
+                vpnEngine = o.optString("vpnEngine", "none"),
                 rotateProOnOpen = o.optBoolean("rotateProOnOpen", false)
             )
         }.getOrDefault(State())
@@ -221,6 +224,7 @@ object UnderwaterState {
                 put("killSwitch", s.killSwitch)
                 put("vpnDropped", s.vpnDropped)
                 put("torRunning", s.torRunning)
+                put("vpnEngine", s.vpnEngine)
                 put("rotateProOnOpen", s.rotateProOnOpen)
             }
             File(ctx.filesDir, FILE).writeText(o.toString())

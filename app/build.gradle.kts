@@ -12,8 +12,8 @@ android {
         applicationId = "com.abd.underwater"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "1.4"
+        versionCode = 6
+        versionName = "1.5"
         ndk { abiFilters += "arm64-v8a" }
     }
 
@@ -72,6 +72,26 @@ dependencies {
     // محرك OpenVPN3 المضمّن (tim06) — النفق الكامل للتطبيق
     implementation("io.github.tim06:openvpn:1.1.3")
     implementation("io.github.tim06:basevpnprotocols:1.1.1")
+
+    // v1.5: محرك WireGuard الرسمي (مكتبة tunnel من Maven Central،
+    // Apache-2.0). الحزمة الصحيحة هي com.wireguard.android:tunnel
+    // (وليس wireguard-android — تلك 404 على Central)؛ الإصدار
+    // 1.0.20260102 مُتحقق منه مباشرة من بيانات Maven Central.
+    // تعتمد فقط على androidx.annotation + collection — بلا
+    // kotlin-stdlib إضافي. خدمة VPN الخاصة بها (GoBackend$VpnService)
+    // معلنة في manifest الـ AAR نفسه.
+    implementation("com.wireguard.android:tunnel:1.0.20260102")
+
+    // v1.5: عقدة Mysterium dVPN (mobile-node 1.30.3، GPL-3.0،
+    // مُتحقق منها على Maven Central — آخر إصدار، أيلول 2024).
+    // الـ AAR ضخم (~81 ميغا لكل المعماريات؛ arm64-v8a وحدها
+    // ~54 ميغا غير مضغوطة) فيكبر الـ APK بنفس المقدار تقريباً.
+    implementation("network.mysterium:mobile-node:1.30.3")
+
+    // v1.5: جسر tun2socks (hev-socks5-tunnel 2.20.0، MIT) — ملف
+    // AAR مُورَّد محلياً لأنه مرفق بإصدار GitHub الموسوم، لا على
+    // Maven. يحوي الـ 4 معماريات + صنف الربط hev.htproxy.TProxyService.
+    implementation(files("libs/hev-socks5-tunnel-2.20.0.aar"))
 
     // Tor المضمّن من Guardian Project (0.4.8.22: minCompileSdk=1،
     // بخلاف 0.4.9.17.1 الذي يطلب compileSdk 37)

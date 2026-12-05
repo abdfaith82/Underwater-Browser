@@ -1,0 +1,261 @@
+package com.abd.underwater
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Intent
+import android.net.VpnService
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import androidx.core.app.NotificationCompat
+
+/** خدمة VPN الخاصة بـ Underwater (v1.5) — محرك tun2socks.
+ *
+ * التوجيه (per-app): addAllowedApplication("com.abd.underwater") —
+ * النفق يغطي Underwater فقط، وبقية التطبيقات تبقى على اتصالها
+ * المباشر. (أندرويد يسمح بنفق واحد على الجهاز، لذلك يوقف
+ * VpnEngineController كل محرك آخر قبل بدء هذا النفق.)
+ *
+ * المحرك: hev-socks5-tunnel (MIT) — يقرأ حزم IP من واصف TUN
+ * ويعيد توجيهها عبر SOCKS5. حلقة الخطر: إذا وصل hev نفسه إلى
+ * بروكسي SOCKS5 عبر TUN فسينتهي به الأمر في حلقة لا نهائية،
+ * لأن واصف TUN (fd) لا يمكن حمايته بـ protect() (الحماية تعمل
+ * على المقابس لا على واصف الملف). الحل المعتمد (من التطبيق
+ * المرجعي الرسمي SocksTun): يُستثنى التطبيق نفسه من نفقه
+ * (addDisallowedApplication)، ويوصل hev إلى مرحّل SOCKS5 محلي
+ * على 127.0.0.1 (LocalSocksRelay) — الحلقة الراجعة تتجاوز TUN،
+ * وكل مقبس يفتحه المرحّل نحو بروكسي SOCKS5 البعيد يُحمى
+ * بـ VpnService.protect() (أو يُربط بالشبكة النشطة إن فشلت
+ * الحماية، ويُسجَّل ذلك).
+ *
+ * DNS: لا تسريب إلى محلل النظام — البناء يضيف DNS 198.18.0.2
+ * (خادم mapdns الداخلي في hev) فيعطي عناوين وهمية 100.64.0.0/10
+ * ويُرسل اسم النطاق الأصلي في CONNECT إلى البروكسي البعيد. */
+class UnderwaterVpnService : VpnService() {
+
+    companion object {
+        const val ACTION_CONNECT = "com.abd.underwater.TUN2SOCKS_CONNECT"
+        const val ACTION_DISCONNECT = "com.abd.underwater.TUN2SOCKS_DISCONNECT"
+        const val EXTRA_HOST = "host"
+        const val EXTRA_PORT = "port"
+        const val EXTRA_USER = "user"
+        const val EXTRA_PASS = "pass"
+
+        const val TUN_ADDRESS = "10.8.0.2"
+        const val MAPDNS_ADDRESS = "198.18.0.2"
+        const val CHANNEL_ID = "underwater-vpn"
+        const val NOTIF_ID = 9015
+
+        @Volatile var running = false
+        @Volatile var protectionFallback = false
+        /** صحيح إذا رفض البروكسي البعيد UDP ASSOCIATE (يُنسخ من
+         * المرحّل أثناء عمل النفق). */
+        @Volatile var udpUnsupported = false
+        @Volatile var lastError = ""
+        @Volatile var currentServer = ""
+    }
+
+    private var tunFd: ParcelFileDescriptor? = null
+    private var relay: LocalSocksRelay? = null
+    private var hevThread: Thread? = null
+
+    /** صحيح فقط أثناء إيقاف صريح من المستخدم (فلا يُسجَّل سقوط). */
+    @Volatile private var userStopping = false
+    @Volatile private var wasConnected = false
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_CONNECT -> {
+                val host = intent.getStringExtra(EXTRA_HOST).orEmpty()
+                val port = intent.getIntExtra(EXTRA_PORT, 1080)
+                val user = intent.getStringExtra(EXTRA_USER).orEmpty()
+                val pass = intent.getStringExtra(EXTRA_PASS).orEmpty()
+                if (host.isNotBlank() && tunFd == null) {
+                    Thread { startTunnel(host, port, user, pass) }.start()
+                }
+            }
+            ACTION_DISCONNECT -> {
+                Thread { stopTunnel(userInitiated = true) }.start()
+            }
+        }
+        return START_STICKY
+    }
+
+    private fun startTunnel(host: String, port: Int, user: String, pass: String) {
+        userStopping = false
+        wasConnected = false
+        protectionFallback = false
+        lastError = ""
+        currentServer = "$host:$port"
+        try {
+            // 1) المرحّل المحلي أولاً (hev يتصل به عند بدئه).
+            val r = LocalSocksRelay(
+                service = this,
+                upstreamHost = host,
+                upstreamPort = port,
+                upstreamUser = user,
+                upstreamPass = pass,
+                onProtectionFallback = { protectionFallback = true }
+            )
+            r.start()
+            relay = r
+
+            // 2) واصف TUN + التوجيه.
+            val builder = Builder()
+            builder.setBlocking(false)
+            builder.setMtu(1500)
+            builder.addAddress(TUN_ADDRESS, 32)
+            builder.addRoute("0.0.0.0", 0)
+            builder.addDnsServer(MAPDNS_ADDRESS)
+            // النفق يغطي Underwater فقط — وبقية التطبيقات مباشرة.
+            builder.addAllowedApplication(packageName)
+            builder.setSession("Underwater • SOCKS5")
+            val fd = builder.establish()
+                ?: throw IllegalStateException("تعذّر إنشاء واجهة TUN (establish رجّع null)")
+            tunFd = fd
+
+            // 3) ملف إعدادات hev (يُبنى سطراً بسطر — لا trimIndent
+            // مع استيفاء متعدد الأسطر).
+            val cfg = buildHevConfig(r.tcpPort, user, pass)
+            val cfgFile = java.io.File(cacheDir, "hev-tun2socks.yml")
+            cfgFile.writeText(cfg)
+
+            // 4) إشعار الخدمة الأمامية (Android 14+: specialUse).
+            startForegroundSafe()
+
+            running = true
+            wasConnected = true
+            VpnEngineController.markEngine(
+                this, VpnEngine.TUN2SOCKS, "connected",
+                currentServer, "نفق SOCKS5 عبر tun2socks"
+            )
+            VpnEngineController.refreshPublicIpLater(this)
+
+            // 5) hev يحجب هذا الخيط حتى الإيقاف.
+            val t = Thread {
+                runCatching {
+                    hev.htproxy.TProxyService.TProxyStartService(cfgFile.absolutePath, fd.fd)
+                }
+                onHevExit()
+            }
+            t.isDaemon = true
+            hevThread = t
+            t.start()
+            // مراقب صغير: انسخ حالة UDP من المرحّل إلى المتغير
+            // المشترك كل 5 ثوانٍ أثناء عمل النفق.
+            Thread {
+                while (running) {
+                    runCatching { Thread.sleep(5000) }
+                    val r2 = relay
+                    if (r2 != null) udpUnsupported = r2.udpUnsupported
+                }
+            }.apply { isDaemon = true }.start()
+        } catch (e: Exception) {
+            lastError = e.message ?: e.javaClass.simpleName
+            android.util.Log.e("UnderwaterVpn", "startTunnel failed", e)
+            stopTunnel(userInitiated = true)
+            VpnEngineController.markStopped(this)
+        }
+    }
+
+    /** يُبنى سطراً بسطر: مفاتيح YAML يحددها التطبيق المرجعي الرسمي
+     * (SocksTun): tunnel.mtu + tunnel.icmp، socks5.port/address/
+     * udp/username/password/mark، mapdns.address/port/network/
+     * netmask/cache-size، misc.log-level. */
+    private fun buildHevConfig(relayPort: Int, user: String, pass: String): String {
+        val b = StringBuilder()
+        b.append("tunnel:\n")
+        b.append("  mtu: 1500\n")
+        b.append("  icmp: 'reply'\n")
+        b.append("socks5:\n")
+        b.append("  port: $relayPort\n")
+        b.append("  address: '127.0.0.1'\n")
+        b.append("  udp: 'udp'\n")
+        if (user.isNotEmpty()) b.append("  username: '$user'\n")
+        if (pass.isNotEmpty()) b.append("  password: '$pass'\n")
+        b.append("mapdns:\n")
+        b.append("  address: '198.18.0.2'\n")
+        b.append("  port: 53\n")
+        b.append("  network: '100.64.0.0'\n")
+        b.append("  netmask: '255.192.0.0'\n")
+        b.append("  cache-size: 10000\n")
+        b.append("misc:\n")
+        b.append("  log-level: 'warn'\n")
+        return b.toString()
+    }
+
+    /** تُستدعى عندما يخرج hev (إيقاف أو سقوط). */
+    private fun onHevExit() {
+        val dropped = !userStopping && wasConnected
+        running = false
+        cleanup()
+        if (dropped) {
+            VpnEngineController.markDropped(this)
+        } else {
+            VpnEngineController.markStopped(this)
+        }
+    }
+
+    private fun stopTunnel(userInitiated: Boolean) {
+        userStopping = userInitiated
+        runCatching { hev.htproxy.TProxyService.TProxyStopService() }
+        // أعطِ hev لحظة للخروج ثم نظّف.
+        runCatching { hevThread?.join(1500) }
+        running = false
+        cleanup()
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        runCatching { stopSelf() }
+        if (!userInitiated && wasConnected) {
+            VpnEngineController.markDropped(this)
+        } else {
+            VpnEngineController.markStopped(this)
+        }
+    }
+
+    private fun cleanup() {
+        runCatching { tunFd?.close() }
+        tunFd = null
+        runCatching { relay?.stop() }
+        relay = null
+    }
+
+    override fun onRevoke() {
+        // النظام ألغى إذن VPN (مستخدم آخر فعّل VPN) — إيقاف نظيف
+        // مع تسجيل سقوط إن كان Kill Switch مفعّلاً.
+        Thread { stopTunnel(userInitiated = false) }.start()
+        super.onRevoke()
+    }
+
+    override fun onDestroy() {
+        runCatching { hev.htproxy.TProxyService.TProxyStopService() }
+        cleanup()
+        running = false
+        super.onDestroy()
+    }
+
+    private fun startForegroundSafe() {
+        try {
+            val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val ch = NotificationChannel(
+                    CHANNEL_ID, "Underwater VPN",
+                    NotificationManager.IMPORTANCE_LOW
+                )
+                runCatching { nm.createNotificationChannel(ch) }
+            }
+            val notif: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_lock_lock)
+                .setContentTitle("Underwater VPN")
+                .setContentText("نفق SOCKS5 يعمل — $currentServer")
+                .setOngoing(true)
+                .build()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(NOTIF_ID, notif, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                startForeground(NOTIF_ID, notif)
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("UnderwaterVpn", "startForeground failed", e)
+        }
+    }
+}

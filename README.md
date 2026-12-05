@@ -6,9 +6,94 @@
 للمتصفح كله مع Kill Switch.
 
 - الحزمة: `com.abd.underwater`
-- الإصدار: 1.3 (versionCode 4)
+- الإصدار: 1.5 (versionCode 6)
 - الواجهة: عربية، Jetpack Compose
 - البناء: GitHub Actions دائماً، لا بناء محلي
+
+## v1.5 — خدمة VPN خاصة + WireGuard + tun2socks + Mysterium + زر الخوادم المجانية
+
+### البنية
+
+```
+التطبيقات → UnderwaterVpnService (TUN) → المحرك → الإنترنت
+                     │
+                     ├─ OpenVPN (tim06) — النفق الكامل (من v1)
+                     ├─ WireGuard (GoBackend) — من إعداد .conf
+                     ├─ tun2socks (hev) → مرحّل SOCKS5 محلي 127.0.0.1 → بروكسي SOCKS5
+                     └─ Mysterium (عقدة) — اقتراحات ورصيد فقط في v1.5
+```
+
+- نفق واحد فقط على الجهاز في كل لحظة: تشغيل أي محرك يوقف
+  المحركات الأخرى تلقائياً (`VpnEngineController`).
+- التوجيه لكل تطبيق (per-app): النفق يغطي Underwater فقط —
+  `addAllowedApplication("com.abd.underwater")` في خدمة
+  tun2socks، وحقن `IncludedApplications = com.abd.underwater`
+  في قسم `[Interface]` عند اتصال WireGuard. بقية التطبيقات
+  تبقى على اتصالها المباشر.
+- Kill Switch يغطي كل المحركات: أي سقوط غير متوقع لأي نفق
+  يسجَّل `vpnDropped` فتظهر طبقة الحظر في التبويبات، إضافة
+  إلى زر إعدادات Always-on VPN في النظام.
+
+### المحركات — المصدر والإصدار والرخصة
+
+| المحرك | المصدر | الإصدار | الرخصة |
+|---|---|---|---|
+| OpenVPN | `io.github.tim06:openvpn` + `basevpnprotocols` (Maven Central) | 1.1.3 / 1.1.1 | Apache-2.0 |
+| WireGuard | `com.wireguard.android:tunnel` (Maven Central — الحزمة الصحيحة، ليست `wireguard-android`) | 1.0.20260102 | Apache-2.0 |
+| tun2socks | hev-socks5-tunnel — ملف AAR مورَّد في `app/libs/hev-socks5-tunnel-2.20.0.aar` (من إصدار GitHub الموسوم) | 2.20.0 | MIT |
+| Mysterium | `network.mysterium:mobile-node` (Maven Central) | 1.30.3 (أيلول 2024) | GPL-3.0 |
+
+### tun2socks — كيف يُتجنَّب الانعكاس (loop)
+
+hev يقرأ حزم IP من واصف TUN، وواصف TUN لا يمكن حمايته بـ
+`protect()` (الحماية تعمل على المقابس لا على واصف الملف).
+الحل المعتمد — من التطبيق المرجعي الرسمي SocksTun — أن hev
+يتصل بمرحّل SOCKS5 محلي على 127.0.0.1 (`LocalSocksRelay`)،
+والمرحّل هو الذي يفتح المقابس نحو البروكسي البعيد، وكل مقبس
+منها يُحمى بـ `VpnService.protect()` (أو يُربط بالشبكة
+النشطة إن فشلت الحماية، ويُعرض تحذير في الواجهة). المرحّل
+يدعم CONNECT (مع حفظ اسم النطاق ليحلّه البروكسي البعيد — بلا
+تسريب DNS) و UDP ASSOCIATE، ومصادقة SOCKS5 الصاعدة
+(user:pass) — بخلاف تفضيلات Gecko التي لا تعرفها. وDNS يُحل
+عبر خادم mapdns الداخلي في hev (198.18.0.2 → عناوين وهمية
+100.64.0.0/10).
+
+### زر «جلب الخوادم المجانية»
+
+يجلب بالتوازي: (أ) قائمة VPNGate OpenVPN عبر `VpnGateStore`
+(المصدر الأساسي + مرآة jsDelivr)؛ (ب) قوائم SOCKS5 من
+ProxyScrape v4 و Geonode، تُزال مكرراتها وتُفحص صحتها
+بالتزامن (GET إلى api.ipify.org عبر كل مرشح، مهلة 8 ثوانٍ،
+والتحقق من الشهادة مفعّل — يُقبل فقط من يعيد IP يساوي IP
+البروكسي نفسه وزمن < 3 ثوانٍ، أفضل 10). الجلب يدوي فقط
+بهذا الزر — لا جلب في الخلفية — والنتائج تُخزَّن في
+`filesDir/free-servers.json`.
+
+تحذيرات تظهر على الشاشة نفسها: بروكسي SOCKS5 المجاني يعمل
+في ~5–12% من الحالات فقط ويموت خلال دقائق؛ الخوادم المجانية
+للصفحات العامة فقط — لا حسابات ولا كلمات سر ولا مدفوعات؛
+بروكسي SOCKS5 نفسه غير مشفّر — ما يحمي المحتوى هو TLS
+داخل الصفحة فقط.
+
+**قياس حقيقي (2026-12-05، من جهاز البناء):** 0 من 40
+مرشحاً عمل — قوائم SOCKS5 المجانية الآن شبه فارغة من
+الخوادم الحقيقية (أغلبها يرد ببايتات غير SOCKS5). الشاشة
+تعرض «لم يُعثر على خادم يعمل» بصراحة بدل عرض خوادم غير
+مُتحقق منها.
+
+### Mysterium — ما هو مُنفَّذ وما هو غير مُنفَّذ
+
+- مُنفَّذ: بدء العقدة (`newNode` + `defaultNodeOptions`)،
+  الهوية (`getIdentity`)، الرصيد (`getBalance`)، قائمة
+  الاقتراحات (`getProposals` — دولة/سعر/مزوّد/جودة).
+- غير مُنفَّذ: الاتصال الكامل — لا يُستدعى `node.connect()`
+  إطلاقاً في v1.5. يحتاج تنفيذ رد نداء `WireguardTunnelSetup`
+  (يبني نفق أندرويد الفعلي — بدونه لا يمكن للعقدة تمرير حركة
+  مرور حقيقية) + تدفق شحن قناة الدفع (top-up). زر الاتصال
+  يعرض سبب القيد: «يحتاج رصيد MYST» عند الرصيد صفر، أو
+  شرح ما ينقص عند توفر الرصيد.
+- ملاحظة الحجم: مكتبة Mysterium تضيف ~54 ميغا (arm64
+  `libgojni.so`) فيكبر الـ APK من ~205 إلى ~260 ميغا.
 
 ## v1.3 — نوافذ فايرفوكس ومميزاته (بشكل هندسي)
 
@@ -452,3 +537,52 @@ bottom menu sheet, Settings screen) — the arrangement follows them.
   صادقة) وشريط سفلي ثابت (بحث + زر + لافندر).
 - قائمة ⋮ بنفس ترتيب فايرفوكس تماماً، وشاشة إعدادات ببحث
   يصفّي الصفوف وترتيب فايرفوكس نفسه.
+
+## What changed in v1.5 (own VpnService + WireGuard + tun2socks + Mysterium + free-servers button)
+
+- **Own `UnderwaterVpnService : VpnService`** with per-app routing
+  (`addAllowedApplication("com.abd.underwater")`) — the tunnel
+  covers only Underwater; other apps keep their direct connection.
+  One tunnel device-wide: starting any engine stops the others
+  (`VpnEngineController`). Kill Switch now covers all engines.
+- **WireGuard** — official `com.wireguard.android:tunnel:1.0.20260102`
+  (Apache-2.0, Maven Central). Import a `.conf` file or paste one;
+  `IncludedApplications = com.abd.underwater` is injected into
+  `[Interface]` automatically so only Underwater is routed.
+- **tun2socks → SOCKS5** — hev-socks5-tunnel 2.20.0 (MIT), vendored
+  AAR in `app/libs/`. Loop avoidance follows the official SocksTun
+  reference: hev talks to a local SOCKS5 relay on 127.0.0.1
+  (`LocalSocksRelay`), and every upstream socket the relay opens
+  is protected with `VpnService.protect()` (fallback: bind to the
+  active network, with a UI warning). DNS resolves through the
+  proxy (hev mapdns, 198.18.0.2 → fake IPs 100.64.0.0/10), no leak
+  to the system resolver. SOCKS5 username/password auth IS
+  supported here (unlike Gecko tab proxies).
+- **Mysterium dVPN** — `network.mysterium:mobile-node:1.30.3`
+  (GPL-3.0, Maven Central). v1.5 ships node start + identity +
+  balance + proposals list; the full connect flow is NOT
+  implemented (needs a `WireguardTunnelSetup` callback to build
+  a real Android tunnel + payment-channel top-up), so
+  `node.connect()` is never called and the connect button shows
+  the honest gate ("يحتاج رصيد MYST" when balance is zero).
+  The library adds ~54 MB (arm64 `libgojni.so`) — the APK grows
+  from ~205 MB to ~260 MB.
+- **Free-servers button** — fetches VPNGate OpenVPN + free SOCKS5
+  lists (ProxyScrape v4, Geonode), health-checks each SOCKS5
+  candidate (ipify through the proxy, 8 s timeout, cert
+  verification on; keep only returned-IP == proxy-IP and
+  latency < 3 s, top 10), caches in `filesDir/free-servers.json`.
+  Manual trigger only. Measured 2026-12-05 from the build VM:
+  **0 of 40** free SOCKS5 candidates worked — the screen says so
+  plainly instead of listing unverified servers.
+
+## Honest limits added in v1.5
+
+- One tunnel at a time (Android allows exactly one VPN tunnel
+  device-wide) — switching engines stops the running one.
+- Mysterium connect is gated and not implemented in this slice
+  (see above) — never presented as working.
+- Free SOCKS5 lists are nearly empty of working servers right now
+  (0/40 measured); the button will often return an empty SOCKS5
+  section — that is the honest result.
+- The APK is now ~260 MB (Mysterium's native library).

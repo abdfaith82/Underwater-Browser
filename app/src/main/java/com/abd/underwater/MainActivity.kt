@@ -91,7 +91,37 @@ class MainActivity : ComponentActivity() {
         val vpnLauncher = registerForActivityResult(
             ActivityResultContracts.StartActivityForResult()
         ) { result ->
-            if (result.resultCode == RESULT_OK) VpnController.retryPending(ctx)
+            if (result.resultCode == RESULT_OK) {
+                VpnController.retryPending(ctx)
+                // v1.5: متابعة الاتصالات المعلّقة للمحركات الأخرى
+                // (WireGuard / tun2socks) بعد منح إذن VPN.
+                WireGuardEngine.connectPending(ctx)
+                VpnEngineController.retryPendingTun2Socks(ctx)
+            }
+        }
+        // v1.5: استيراد ملف إعداد WireGuard (.conf) من الملفات.
+        val wgImportLauncher = registerForActivityResult(
+            ActivityResultContracts.GetContent()
+        ) { uri ->
+            if (uri == null) return@registerForActivityResult
+            runCatching {
+                val name = runCatching {
+                    contentResolver.query(uri, null, null, null, null)?.use { c ->
+                        val idx = c.getColumnIndex(
+                            android.provider.OpenableColumns.DISPLAY_NAME
+                        )
+                        if (c.moveToFirst() && idx >= 0) c.getString(idx) else null
+                    }
+                }.getOrNull()?.removeSuffix(".conf")?.takeIf { it.isNotBlank() }
+                    ?: "wg-import"
+                val text = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
+                val err = WireGuardEngine.saveConfig(ctx, name, text)
+                WireGuardEngine.setImportMessage(
+                    err ?: "تم استيراد الإعداد «$name» — اضغط «اتصال» بجانبه"
+                )
+            }.onFailure {
+                WireGuardEngine.setImportMessage("تعذّر قراءة الملف: ${it.message}")
+            }
         }
         val onNeedPermission: (Intent) -> Unit = { vpnLauncher.launch(it) }
         val openTab: (Int) -> Unit = { id ->
@@ -304,6 +334,17 @@ class MainActivity : ComponentActivity() {
                     )
                 } else if (managerScreen == "downloads") {
                     DownloadsScreen(ctx = ctx, onBack = { managerScreen = null })
+                } else if (managerScreen == "free-servers") {
+                    // v1.5: شاشة الخوادم المجانية (VPNGate + SOCKS5).
+                    FreeServersScreen(
+                        ctx = ctx,
+                        scope = scope,
+                        onBack = { managerScreen = null },
+                        onNeedPermission = onNeedPermission
+                    )
+                } else if (managerScreen == "mysterium") {
+                    // v1.5: شاشة Mysterium dVPN (عقدة + اقتراحات).
+                    MysteriumScreen(ctx = ctx, onBack = { managerScreen = null })
                 } else {
                 Column(Modifier.fillMaxSize()) {
                 Column(
@@ -475,6 +516,19 @@ class MainActivity : ComponentActivity() {
                                     "المباشر بصمت أبداً.",
                                 style = MaterialTheme.typography.bodySmall
                             )
+                            // v1.5: محركات VPN الإضافية (WireGuard +
+                            // tun2socks + Mysterium) وزر الخوادم المجانية.
+                            VpnEnginesSection(
+                                ctx = ctx,
+                                scope = scope,
+                                onNeedPermission = onNeedPermission,
+                                onOpenFreeServers = {
+                                    FreeServers.fetchAll(ctx, scope)
+                                    managerScreen = "free-servers"
+                                },
+                                onOpenMysterium = { managerScreen = "mysterium" },
+                                pickWgFile = { wgImportLauncher.launch("*/*") }
+                            )
                         }
                     }
 
@@ -633,7 +687,18 @@ class MainActivity : ComponentActivity() {
                             "(مشاركة، بحث في الصفحة عبر API حقيقي، موقع سطح " +
                             "مكتب حي، إشارات وسجل وتنزيلات)، وشاشة إعدادات " +
                             "كاملة. لا مزامنة ولا متجر إضافات ولا ترجمات ولا " +
-                            "ملخصات صفحات — انظر أسفل شاشة الإعدادات.",
+                            "ملخصات صفحات — انظر أسفل شاشة الإعدادات. " +
+                            "v1.5: خدمة VPN خاصة بالتطبيق بتوجيه لكل تطبيق " +
+                            "(النفق يغطي Underwater فقط) + WireGuard (استيراد " +
+                            "‎.conf، ويُحقن IncludedApplications تلقائياً) + " +
+                            "SOCKS5 عبر tun2socks (مع مصادقة، وDNS عبر " +
+                            "البروكسي) + عقدة Mysterium (اقتراحات ورصيد فقط — " +
+                            "الاتصال الكامل غير مُنفَّذ بعد ويحتاج رصيد MYST) " +
+                            "+ زر جلب خوادم مجانية (VPNGate + SOCKS5 مع فحص " +
+                            "صحي — قوائم SOCKS5 المجانية الآن شبه فارغة، " +
+                            "فُحص 40 مرشحاً وعمل منها 0 في آخر قياس). نفق " +
+                            "واحد فقط في كل لحظة: تشغيل محرك يوقف الآخر. " +
+                            "الـ APK كبر بنحو 55 ميغا بسبب مكتبة Mysterium.",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
