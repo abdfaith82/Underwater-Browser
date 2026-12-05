@@ -172,7 +172,7 @@ object MysteriumEngine {
     fun gateFor(proposal: MystProposal): ConnectGate {
         if (node == null || nodeState != "ready") return ConnectGate.NodeNotReady
         if (identity.isEmpty() || registration != "Registered") {
-            return ConnectGate.NeedsRegistration(identity, registration.ifEmpty("غير مسجلة"))
+            return ConnectGate.NeedsRegistration(identity, registration.ifEmpty { "غير مسجلة" })
         }
         if (balance <= 0.0) {
             return ConnectGate.NeedsBalance(identity, balance)

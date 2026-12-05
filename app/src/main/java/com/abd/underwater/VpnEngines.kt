@@ -2,6 +2,7 @@ package com.abd.underwater
 
 import android.content.Context
 import android.content.Intent
+import android.net.VpnService
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
