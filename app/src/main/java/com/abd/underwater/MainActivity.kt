@@ -1,5 +1,6 @@
 package com.abd.underwater
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
@@ -25,6 +26,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -45,8 +47,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.tim.basevpn.state.ConnectionState
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -812,6 +816,10 @@ fun TabEditDialog(
     var resistFp by remember(tab.id) { mutableStateOf(tab.resistFingerprinting) }
     var tracking by remember(tab.id) { mutableStateOf(tab.trackingProtection) }
     var error by remember(tab.id) { mutableStateOf("") }
+    // v1.6: جلب خوادم SOCKS5 مجانية لملء حقلي المضيف والمنفذ.
+    val ctx = LocalContext.current
+    val dialogScope = rememberCoroutineScope()
+    var showSocksPicker by remember(tab.id) { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -867,6 +875,15 @@ fun TabEditDialog(
                         label = { Text("كلمة المرور (اختياري)") },
                         modifier = Modifier.fillMaxWidth(), singleLine = true
                     )
+                    // v1.6: جلب خوادم SOCKS5 مجانية من الإنترنت واختيار
+                    // أحدها لملء المضيف والمنفذ (نفس جلب وفحص v1.5).
+                    OutlinedButton(
+                        onClick = {
+                            FreeServers.fetchSocksOnly(ctx, dialogScope)
+                            showSocksPicker = true
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("🌐 جلب خوادم مجانية") }
                     Text(
                         "تحذير: البروكسيات العامة المجانية غير آمنة للجلسات " +
                             "المسجّلة — استخدمها للصفحات العامة فقط.",
@@ -933,6 +950,100 @@ fun TabEditDialog(
         },
         dismissButton = {
             OutlinedButton(onClick = onDismiss) { Text("إلغاء") }
+        }
+    )
+    // v1.6: نافذة اختيار بروكسي SOCKS5 مجاني لهذا التبويب.
+    if (showSocksPicker) {
+        SocksPickerDialog(
+            ctx = ctx,
+            scope = dialogScope,
+            onPick = { host, port ->
+                socksHost = host
+                socksPortText = port.toString()
+                showSocksPicker = false
+            },
+            onDismiss = { showSocksPicker = false }
+        )
+    }
+}
+
+/** نافذة اختيار بروكسي SOCKS5 مجاني لتبويب واحد (v1.6).
+ * تعيد استخدام FreeServers.fetchSocksOnly (نفس جلب وفحص v1.5) —
+ * لا منطق جلب مكرر هنا. الاختيار يملأ حقلي المضيف والمنفذ في
+ * حوار التبويب؛ التطبيق يتم عند حفظ التبويب وإعادة فتحه،
+ * كالإدخال اليدوي تماماً. */
+@Composable
+fun SocksPickerDialog(
+    ctx: Context,
+    scope: CoroutineScope,
+    onPick: (String, Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("🌐 خوادم SOCKS5 مجانية") },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val loading = FreeServers.loading
+                val result = FreeServers.lastResult
+                val socks = result?.socks5 ?: emptyList()
+                if (loading) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularProgressIndicator()
+                        Text("جارٍ الجلب والفحص… قد يستغرق دقيقة.")
+                    }
+                }
+                if (FreeServers.lastError.isNotEmpty()) {
+                    Text(FreeServers.lastError, style = MaterialTheme.typography.bodyMedium)
+                }
+                if (result != null) {
+                    Text(
+                        "فُحص ${result.checkedCount} مرشحاً — عمل منها ${result.workingCount} " +
+                            "(آخر تحديث: ${result.fetchedAtText()}).",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                if (!loading && socks.isEmpty()) {
+                    Text(
+                        "لا توجد خوادم مجانية تعمل الآن — جرّب لاحقاً.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+                socks.forEach { s ->
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("${s.host}:${s.port}", style = MaterialTheme.typography.titleMedium)
+                            Text("زمن الاستجابة: ${s.latencyMs}ms", style = MaterialTheme.typography.bodySmall)
+                        }
+                        OutlinedButton(onClick = { onPick(s.host, s.port) }) { Text("اختيار") }
+                    }
+                }
+                Text(
+                    "⚠ تحذيرات صادقة: بروكسي SOCKS5 المجاني يعمل في ~5–12% " +
+                        "من الحالات فقط ويموت خلال دقائق (قيس 0 من 40 يعمل في " +
+                        "2026-12-05) — فإن كانت القائمة فارغة فهذا طبيعي. " +
+                        "للصفحات العامة فقط — لا تدخل أبداً حسابات أو كلمات " +
+                        "سر أو مدفوعات عبرها. والبروكسي نفسه غير مشفّر — ما " +
+                        "يحمي المحتوى هو TLS داخل الصفحة (https) فقط.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { FreeServers.fetchSocksOnly(ctx, scope) },
+                enabled = !FreeServers.loading
+            ) { Text("تحديث القائمة") }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = onDismiss) { Text("إغلاق") }
         }
     )
 }

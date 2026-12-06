@@ -148,6 +148,43 @@ object FreeServers {
         }
     }
 
+    /** جلب SOCKS5 فقط (v1.6) — لنافذة اختيار بروكسي التبويب.
+     * يعيد استخدام fetchSocksCandidates + checkCandidates نفسها
+     * (لا تكرار لمنطق الجلب/الفحص)، ويحتفظ بقائمة OpenVPN
+     * المحفوظة/الأخيرة كما هي. */
+    fun fetchSocksOnly(ctx: Context, scope: CoroutineScope) {
+        if (loading) return
+        loading = true
+        lastError = ""
+        val prevOvpn = lastResult?.ovpn
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    val candidates = fetchSocksCandidates()
+                    val checked = candidates.take(MAX_CANDIDATES)
+                    val working = checkCandidates(checked)
+                    FreeServersResult(
+                        ovpn = prevOvpn ?: loadCached(ctx)?.ovpn ?: emptyList(),
+                        socks5 = working,
+                        fetchedAt = System.currentTimeMillis(),
+                        checkedCount = checked.size,
+                        workingCount = working.size
+                    )
+                }
+                lastResult = result
+                saveCached(ctx, result)
+                if (result.socks5.isEmpty()) {
+                    lastError = "لا توجد خوادم مجانية تعمل الآن — جرّب لاحقاً"
+                }
+            } catch (e: Exception) {
+                lastError = e.message ?: e.javaClass.simpleName
+                android.util.Log.e("FreeServers", "fetchSocksOnly failed", e)
+            } finally {
+                loading = false
+            }
+        }
+    }
+
     private fun saveCached(ctx: Context, r: FreeServersResult) {
         runCatching {
             val o = JSONObject().apply {

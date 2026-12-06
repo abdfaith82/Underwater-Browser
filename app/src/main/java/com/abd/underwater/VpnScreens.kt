@@ -73,6 +73,17 @@ fun VpnEnginesSection(
         style = MaterialTheme.typography.bodySmall
     )
 
+    // ---- الخوادم المجانية (v1.6: في الأعلى ليكون ظاهراً دون تمرير) ----
+    Button(
+        onClick = onOpenFreeServers,
+        modifier = Modifier.fillMaxWidth()
+    ) { Text("🌐 جلب خوادم مجانية") }
+    Text(
+        "يجلب قائمة VPNGate OpenVPN + بروكسيات SOCKS5 مجانية " +
+            "ويفحصها قبل عرضها — الجلب يدوي فقط بهذا الزر.",
+        style = MaterialTheme.typography.bodySmall
+    )
+
     // ---- OpenVPN (موجود) ----
     val ovpnLine = when (VpnController.state) {
         ConnectionState.CONNECTED -> "متصل"
@@ -135,6 +146,13 @@ fun VpnEnginesSection(
         Button(onClick = pickWgFile) { Text("استيراد ملف ‎.conf") }
         OutlinedButton(onClick = { showWgPaste = true }) { Text("لصق إعداد") }
     }
+    Text(
+        "لا توجد خوادم WireGuard مجانية موثوقة يمكن جلبها من " +
+            "التطبيق: ملف .conf يصدره مزوّد VPN أو خادمك الخاص. " +
+            "المواقع التي تعد بإعدادات مجانية تطلب تحققاً بشرياً " +
+            "أو حساباً مدفوعاً، لذلك لا يوجد زر جلب هنا.",
+        style = MaterialTheme.typography.bodySmall
+    )
     if (showWgPaste) {
         var pasteName by remember { mutableStateOf("") }
         var pasteText by remember { mutableStateOf("") }
@@ -287,18 +305,6 @@ fun VpnEnginesSection(
     Text(
         "الاتصال الكامل غير مُنفَّذ في v1.5 — العقدة والاقتراحات " +
             "تعمل، والاتصال مُقيَّد برصيد MYST.",
-        style = MaterialTheme.typography.bodySmall
-    )
-
-    // ---- الخوادم المجانية ----
-    Divider()
-    Button(
-        onClick = onOpenFreeServers,
-        modifier = Modifier.fillMaxWidth()
-    ) { Text("🌐 جلب خوادم مجانية") }
-    Text(
-        "يجلب قائمة VPNGate OpenVPN + بروكسيات SOCKS5 مجانية " +
-            "ويفحصها قبل عرضها — الجلب يدوي فقط بهذا الزر.",
         style = MaterialTheme.typography.bodySmall
     )
 }

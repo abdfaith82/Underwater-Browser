@@ -6,9 +6,43 @@
 للمتصفح كله مع Kill Switch.
 
 - الحزمة: `com.abd.underwater`
-- الإصدار: 1.5 (versionCode 6)
+- الإصدار: 1.6 (versionCode 7)
 - الواجهة: عربية، Jetpack Compose
 - البناء: GitHub Actions دائماً، لا بناء محلي
+
+## v1.6 — زر جلب الخوادم المجانية في إعدادات بروكسي التبويب
+
+في v1.5 كان زر «جلب خوادم مجانية» موجوداً في شاشة VPN فقط —
+أما إعدادات SOCKS5 لكل تبويب فكانت تتطلب كتابة المضيف والمنفذ
+يدوياً. في v1.6:
+
+- **زر في حوار التبويب:** في وضع SOCKS5 داخل حوار «تعديل
+  التبويب»، زر «🌐 جلب خوادم مجانية» يفتح نافذة اختيار تعرض
+  الخوادم المفحوصة (IP:المنفذ + زمن الاستجابة) وزر «اختيار»
+  يملأ حقلي المضيف والمنفذ لهذا التبويب. التطبيق يتم عند حفظ
+  التبويب وإعادة فتحه — كالإدخال اليدوي تماماً.
+- **لا تكرار لمنطق الجلب:** النافذة تعيد استخدام
+  `FreeServers` نفسها (v1.5) عبر دالة جديدة `fetchSocksOnly`
+  تجلب وتفحص SOCKS5 فقط (ProxyScrape v4 + Geonode، إزالة
+  مكررات، فحص بالتزامن عبر api.ipify.org، مهلة 8 ثوانٍ،
+  تحقق من الشهادة، يُقبل فقط من يعيد IP يساوي IP البروكسي
+  وزمن < 3 ثوانٍ، أفضل 10) وتحتفظ بقائمة OpenVPN المحفوظة.
+  النتائج في `filesDir/free-servers.json` نفسه، والزر هو
+  المحفّز الوحيد.
+- **تحذيرات صادقة في النافذة نفسها** (5–12% يعمل، يموت خلال
+  دقائق — قيس 0 من 40 في 2026-12-05؛ صفحات عامة فقط؛
+  SOCKS5 غير مشفّر). وإن كانت القائمة فارغة تقول ذلك صراحة
+  («لا توجد خوادم مجانية تعمل الآن — جرّب لاحقاً») بدل
+  دوّار لا ينتهي.
+- **WireGuard — بلا زر جلب، بملاحظة صادقة:** بُحث عن مصدر
+  عام موثوق لملفات .conf مجانية (2026-12-06): لا يوجد مصدر
+  يمكن جلبه برمجياً — VPNBook يولّد الإعداد عبر نموذج وتحقّق
+  بشري وينتهي بعد 7 أيام، وNordVPN يحتاج اشتراكاً مدفوعاً،
+  وحزم «إعدادات مجانية» على GitHub تخفي التنزيل خلف فحص
+  بوتات. شاشة WireGuard تعرض الملاحظة بدل زر جلب وهمي.
+- **بروز زر شاشة VPN:** زر «جلب خوادم مجانية» في قسم محركات
+  VPN نُقل من أسفل القسم إلى أعلاه ليكون ظاهراً دون تمرير
+  (القسم نفسه قابل للطي لكنه مفتوح افتراضياً).
 
 ## v1.5 — خدمة VPN خاصة + WireGuard + tun2socks + Mysterium + زر الخوادم المجانية
 
@@ -540,6 +574,31 @@ bottom menu sheet, Settings screen) — the arrangement follows them.
   صادقة) وشريط سفلي ثابت (بحث + زر + لافندر).
 - قائمة ⋮ بنفس ترتيب فايرفوكس تماماً، وشاشة إعدادات ببحث
   يصفّي الصفوف وترتيب فايرفوكس نفسه.
+
+## What changed in v1.6 (free-servers fetch in per-tab SOCKS5 settings)
+
+- **Per-tab SOCKS5 fetch button** — in the tab edit dialog's
+  SOCKS5 mode, "🌐 جلب خوادم مجانية" opens a picker sheet with
+  health-checked servers (IP:port + latency) and a "اختيار"
+  button that fills host/port for that tab. Applies on save +
+  tab reopen, exactly like manual entry.
+- **No duplicated fetch logic** — the picker reuses the v1.5
+  `FreeServers` module via a new `fetchSocksOnly` (SOCKS5
+  only: ProxyScrape v4 + Geonode, dedupe, concurrent ipify
+  health-check, 8 s timeout, cert verification, keep only
+  returned-IP == proxy-IP and latency < 3 s, top 10), keeping
+  the cached OpenVPN list. Same cache file, button-only trigger.
+  Empty list is stated plainly instead of an endless spinner.
+- **WireGuard — no fetch button, honest note instead:** web
+  research (2026-12-06) found no reliable, programmatically
+  fetchable source of free WireGuard `.conf` files — VPNBook
+  generates configs behind a web form + human check (7-day
+  expiry), NordVPN needs a paid subscription, and "free config
+  pack" repos hide downloads behind bot checks. The WireGuard
+  screen says so instead of a fake fetch button.
+- **VPN-screen button prominence** — the existing free-servers
+  button moved from the bottom of the VPN engines section to
+  its top (the section is collapsible but open by default).
 
 ## What changed in v1.5 (own VpnService + WireGuard + tun2socks + Mysterium + free-servers button)
 
