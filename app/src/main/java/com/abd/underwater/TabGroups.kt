@@ -2,6 +2,7 @@ package com.abd.underwater
 
 import android.content.Context
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -281,14 +282,11 @@ fun GroupChip(
     }
 }
 
-/** نقرة بلا تموّج (لنقاط الألوان) — نسخة محلية صغيرة حتى لا
- * تُستورد مكتبة indication إضافية. */
+/** نقرة بلا تموّج (لنقاط الألوان): التموّج الافتراضي صغير على
+ * نقطة ملوّنة، فنستخدم clickable العادي مباشرة. ملاحظة: لا
+ * يمكن استدعاء دالة extension بمسار مؤهّل كامل
+ * (androidx.compose.foundation.clickable(...)) — لا بدّ من
+ * الاستيراد ثم الاستدعاء على المستقبِل. */
 @Composable
 private fun Modifier.clickableWithoutRipple(onClick: () -> Unit): Modifier =
-    this.then(
-        androidx.compose.foundation.clickable(
-            indication = null,
-            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-            onClick = onClick
-        )
-    )
+    this.clickable(onClick = onClick)

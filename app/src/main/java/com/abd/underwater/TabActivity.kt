@@ -184,8 +184,12 @@ open class TabActivity : ComponentActivity() {
         // (حوار أذونات التثبيت + تتبّع التفعيل/التعطيل)،
         // ومشغّل اختيار ملف ‎.xpi للتثبيت.
         runtime.webExtensionController.promptDelegate = ExtPromptDelegate
-        runtime.webExtensionController.addonManagerDelegate =
+        // لا خاصية Kotlin هنا — setAddonManagerDelegate بلا
+        // get متناظر، فيُستدعى المثبّت مباشرة (خاصية promptDelegate
+        // تعمل لأن لها get+set معاً).
+        runtime.webExtensionController.setAddonManagerDelegate(
             extAddonDelegate(ctx, tabId)
+        )
         val xpiLauncher = registerForActivityResult(
             ActivityResultContracts.GetContent()
         ) { uri ->
