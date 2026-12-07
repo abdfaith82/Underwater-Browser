@@ -7,8 +7,10 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -48,6 +50,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.tim.basevpn.state.ConnectionState
@@ -102,6 +106,7 @@ class MainActivity : ComponentActivity() {
                 // (WireGuard / tun2socks) بعد منح إذن VPN.
                 WireGuardEngine.connectPending(ctx)
                 VpnEngineController.retryPendingTun2Socks(ctx)
+                MysteriumEngine.retryPendingMysterium(ctx)
             }
         }
         // v1.5: استيراد ملف إعداد WireGuard (.conf) من الملفات.
@@ -205,6 +210,10 @@ class MainActivity : ComponentActivity() {
                 // v1.4: زر + داخل التبويب يفتح المدير مع حوار تبويب جديد.
                 var creatingTab by remember { mutableStateOf(intent.getBooleanExtra("create_tab", false)) }
                 var deletingTab by remember { mutableStateOf<TabRecord?>(null) }
+                // v1.7: مجموعات التبويبات + التصفية بها.
+                var groups by remember(tabsVersion) { mutableStateOf(TabGroupStore.load(ctx)) }
+                var selectedGroup by remember { mutableStateOf("") }
+                var showGroupsDialog by remember { mutableStateOf(false) }
                 val vpnConnState = VpnController.state
                 val vpnServer = VpnController.server
                 val vpnIp = VpnController.publicIp
@@ -223,6 +232,11 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(Unit) {
                     VpnController.loadServers(ctx)
                     VpnController.refreshPublicIp()
+                    // v1.7: مصالحة حالة VPN المحفوظة مع النفق الحقيقي
+                    // (إصلاح خلل v1.3 — ملف قديم يقول «متصل» ونفق ميت).
+                    if (VpnEngineController.reconcileState(ctx)) {
+                        notice = "حالة VPN المحفوظة كانت قديمة (النفق متوقف فعلاً) — تم تصحيحها."
+                    }
                 }
                 // إعادة تشغيل تبويب بعد زر «إعادة تشغيل» داخله (يفتح
                 // في عملية جديدة فتُطبَّق خيارات فايرفوكس).
@@ -348,7 +362,7 @@ class MainActivity : ComponentActivity() {
                     )
                 } else if (managerScreen == "mysterium") {
                     // v1.5: شاشة Mysterium dVPN (عقدة + اقتراحات).
-                    MysteriumScreen(ctx = ctx, onBack = { managerScreen = null })
+                    MysteriumScreen(ctx = ctx, onBack = { managerScreen = null }, onNeedPermission = onNeedPermission)
                 } else {
                 Column(Modifier.fillMaxSize()) {
                 Column(
@@ -394,9 +408,7 @@ class MainActivity : ComponentActivity() {
                             OutlinedButton(onClick = { gridMode = !gridMode }) {
                                 Text(if (gridMode) "☰" else "▦")
                             }
-                            OutlinedButton(onClick = {
-                                notice = "مجموعات التبويبات غير متوفرة بعد في Underwater."
-                            }) { Text("❐") }
+                            OutlinedButton(onClick = { showGroupsDialog = true }) { Text("❐") }
                         }
                     }
                     Text(
@@ -563,16 +575,29 @@ class MainActivity : ComponentActivity() {
                     // v1.3: نظرة التبويبات — شبكة بعمودين بأسلوب
                     // فايرفوكس: بطاقة لكل تبويب (عنوان + رابط +
                     // شارات الوضع وIP والبصمة)، نقرة تفتح، وزر X
-                    // يحذف. البطاقات ليست لقطات حية للصفحات — لقطة
-                    // حية لكل تبويب غير ممكنة عبر العمليات المنفصلة
-                    // في v1.3، وتقول README ذلك بصراحة.
+                    // يحذف. v1.7: البطاقة تعرض لقطة حية مصغّرة عند
+                    // توفرها (تُلتقط عند مغادرة التبويب عبر
+                    // GeckoView.capturePixels)، وإلا تعرض النص فقط.
                     val privateModeOn = remember(tabsVersion) {
                         FirefoxOptions.load(ctx).privateMode
                     }
+                    // v1.7: شرائط تصفية بالمجموعة + حالة VPN/Tor
+                    // الحية لشارة الوضع الاحترافي.
+                    val sharedNow = remember(tabsVersion) { UnderwaterState.read(ctx) }
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        GroupChip("الكل", null, selectedGroup.isBlank()) { selectedGroup = "" }
+                        groups.forEach { g ->
+                            GroupChip(g.name, g.color, selectedGroup == g.id) { selectedGroup = g.id }
+                        }
+                    }
                     val shownTabs = tabs.filter { tab ->
-                        tabQuery.isBlank() ||
-                            tab.title.contains(tabQuery, ignoreCase = true) ||
-                            tab.url.contains(tabQuery, ignoreCase = true)
+                        (selectedGroup.isBlank() || tab.groupId == selectedGroup) &&
+                            (tabQuery.isBlank() ||
+                                tab.title.contains(tabQuery, ignoreCase = true) ||
+                                tab.url.contains(tabQuery, ignoreCase = true))
                     }
                     // v1.4: عنوان القسم فقط — العدّاد في الشريط العلوي،
                     // والبحث وزر + في الشريط السفلي الثابت أسفل الشاشة.
@@ -593,10 +618,38 @@ class MainActivity : ComponentActivity() {
                                         )
                                     ) {
                                     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        // v1.7: لقطة حية مصغّرة عند توفرها.
+                                        val thumbBitmap = remember(tabsVersion, tab.id) {
+                                            TabThumbs.loadThumb(ctx, tab.id)?.asImageBitmap()
+                                        }
+                                        if (thumbBitmap != null) {
+                                            Image(
+                                                thumbBitmap,
+                                                contentDescription = null,
+                                                modifier = Modifier.fillMaxWidth().height(110.dp),
+                                                contentScale = ContentScale.Crop
+                                            )
+                                        }
                                         Box(
                                             Modifier.fillMaxWidth().height(6.dp)
                                                 .background(Color(tab.color))
                                         )
+                                        // v1.7: نقطة اسم المجموعة.
+                                        val tabGroup = groups.firstOrNull { it.id == tab.groupId }
+                                        if (tabGroup != null) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Box(
+                                                    Modifier.background(
+                                                        Color(tabGroup.color),
+                                                        RoundedCornerShape(50)
+                                                    ).padding(5.dp)
+                                                ) {}
+                                                Text(tabGroup.name, style = MaterialTheme.typography.bodySmall)
+                                            }
+                                        }
                                         Row(
                                             Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -620,7 +673,10 @@ class MainActivity : ComponentActivity() {
                                         }
                                         if (tab.proxyMode == ProxyMode.PROFESSIONAL) {
                                             Text(
-                                                "احترافي • VPN+Tor",
+                                                "احترافي • VPN+Tor — VPN: " +
+                                                    if (sharedNow.vpnStatus == "connected") "متصل" else "غير متصل" +
+                                                    " • Tor: " +
+                                                    if (sharedNow.torRunning) "يعمل" else "متوقف",
                                                 color = Color.White,
                                                 style = MaterialTheme.typography.bodySmall,
                                                 modifier = Modifier.background(Color(0xFF6A1B9A))
@@ -696,8 +752,15 @@ class MainActivity : ComponentActivity() {
                             "(النفق يغطي Underwater فقط) + WireGuard (استيراد " +
                             "‎.conf، ويُحقن IncludedApplications تلقائياً) + " +
                             "SOCKS5 عبر tun2socks (مع مصادقة، وDNS عبر " +
-                            "البروكسي) + عقدة Mysterium (اقتراحات ورصيد فقط — " +
-                            "الاتصال الكامل غير مُنفَّذ بعد ويحتاج رصيد MYST) " +
+                            "البروكسي) + عقدة Mysterium مع اتصال كامل (v1.7 — " +
+                            "يحتاج هوية مسجَّلة + رصيد MYST، والشحن خارج " +
+                            "التطبيق) + مجموعات تبويبات + تثبيت إضافات من " +
+                            "ملف ‎.xpi (لكل تبويب على حدة) + لقطات حية " +
+                            "مصغّرة على بطاقات التبويبات + مصادر SOCKS5 " +
+                            "إضافية (TheSpeedX و monosans — PubProxy لم " +
+                            "يُتحقق منه فلم يُوصَل) + إصلاح حالة VPN " +
+                            "القديمة عند إعادة تشغيل المدير + فحص ذاتي " +
+                            "في الإعدادات. " +
                             "+ زر جلب خوادم مجانية (VPNGate + SOCKS5 مع فحص " +
                             "صحي — قوائم SOCKS5 المجانية الآن شبه فارغة، " +
                             "فُحص 40 مرشحاً وعمل منها 0 في آخر قياس). نفق " +
@@ -735,6 +798,20 @@ class MainActivity : ComponentActivity() {
                 }
                 }
 
+                if (showGroupsDialog) {
+                    TabGroupsDialog(
+                        ctx = ctx,
+                        groups = groups,
+                        onChanged = {
+                            groups = TabGroupStore.load(ctx)
+                            if (selectedGroup.isNotBlank() && groups.none { it.id == selectedGroup }) {
+                                selectedGroup = ""
+                            }
+                            refreshTabs()
+                        },
+                        onDismiss = { showGroupsDialog = false }
+                    )
+                }
                 if (showFirefoxOptions) {
                     FirefoxOptionsDialog(
                         ctx = ctx,
@@ -745,6 +822,7 @@ class MainActivity : ComponentActivity() {
                     TabEditDialog(
                         tab = editingTab!!,
                         searchEngine = appSettings.searchEngine,
+                        groups = groups,
                         onDismiss = { editingTab = null },
                         onSave = { updated ->
                             TabStore.update(ctx, updated)
@@ -765,6 +843,7 @@ class MainActivity : ComponentActivity() {
                         ),
                         isNew = true,
                         searchEngine = appSettings.searchEngine,
+                        groups = groups,
                         onDismiss = { creatingTab = false },
                         onSave = { created ->
                             TabStore.update(ctx, created)
@@ -802,6 +881,7 @@ fun TabEditDialog(
     tab: TabRecord,
     isNew: Boolean = false,
     searchEngine: String = "duckduckgo",
+    groups: List<TabGroup> = emptyList(),
     onDismiss: () -> Unit,
     onSave: (TabRecord) -> Unit
 ) {
@@ -816,6 +896,8 @@ fun TabEditDialog(
     var language by remember(tab.id) { mutableStateOf(tab.language) }
     var resistFp by remember(tab.id) { mutableStateOf(tab.resistFingerprinting) }
     var tracking by remember(tab.id) { mutableStateOf(tab.trackingProtection) }
+    // v1.7: مجموعة التبويب.
+    var groupId by remember(tab.id) { mutableStateOf(tab.groupId) }
     var error by remember(tab.id) { mutableStateOf("") }
     // v1.6: جلب خوادم SOCKS5 مجانية لملء حقلي المضيف والمنفذ.
     val ctx = LocalContext.current
@@ -838,6 +920,20 @@ fun TabEditDialog(
                     value = url, onValueChange = { url = it },
                     label = { Text("الرابط") }, modifier = Modifier.fillMaxWidth(), singleLine = true
                 )
+                Text("المجموعة", style = MaterialTheme.typography.titleSmall)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = groupId.isBlank(), onClick = { groupId = "" })
+                    Text("بلا مجموعة")
+                }
+                groups.forEach { g ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = groupId == g.id, onClick = { groupId = g.id })
+                        Box(
+                            Modifier.background(Color(g.color), RoundedCornerShape(50)).padding(5.dp)
+                        ) {}
+                        Text(g.name)
+                    }
+                }
                 Text("وضع البروكسي", style = MaterialTheme.typography.titleSmall)
                 ProxyMode.values().forEach { m ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -935,6 +1031,7 @@ fun TabEditDialog(
                     tab.copy(
                         title = title.ifBlank { "التبويب ${tab.id}" },
                         url = normalizeUrl(url, searchEngine),
+                        groupId = groupId,
                         proxyMode = mode,
                         socksHost = socksHost.trim(),
                         socksPort = port ?: 1080,
@@ -1006,6 +1103,12 @@ fun SocksPickerDialog(
                             "(آخر تحديث: ${result.fetchedAtText()}).",
                         style = MaterialTheme.typography.bodySmall
                     )
+                    if (result.sourceCounts.isNotEmpty()) {
+                        Text(
+                            "المصادر: " + result.sourceCounts.entries.joinToString(" • ") { "${it.key} ${it.value}" },
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                 }
                 if (!loading && socks.isEmpty()) {
                     Text(
@@ -1021,15 +1124,20 @@ fun SocksPickerDialog(
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text("${s.host}:${s.port}", style = MaterialTheme.typography.titleMedium)
-                            Text("زمن الاستجابة: ${s.latencyMs}ms", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                "زمن الاستجابة: ${s.latencyMs}ms" +
+                                    if (s.source.isNotEmpty()) " • المصدر: ${s.source}" else "",
+                                style = MaterialTheme.typography.bodySmall
+                            )
                         }
                         OutlinedButton(onClick = { onPick(s.host, s.port) }) { Text("اختيار") }
                     }
                 }
                 Text(
                     "⚠ تحذيرات صادقة: بروكسي SOCKS5 المجاني يعمل في ~5–12% " +
-                        "من الحالات فقط ويموت خلال دقائق (قيس 0 من 40 يعمل في " +
-                        "2026-12-05) — فإن كانت القائمة فارغة فهذا طبيعي. " +
+                        "من الحالات فقط ويموت خلال دقائق (قيس 0 من 40 يعمل " +
+                        "في كل مصدر في 2026-12-07) — فإن كانت القائمة فارغة " +
+                        "فهذا طبيعي. " +
                         "للصفحات العامة فقط — لا تدخل أبداً حسابات أو كلمات " +
                         "سر أو مدفوعات عبرها. والبروكسي نفسه غير مشفّر — ما " +
                         "يحمي المحتوى هو TLS داخل الصفحة (https) فقط.",

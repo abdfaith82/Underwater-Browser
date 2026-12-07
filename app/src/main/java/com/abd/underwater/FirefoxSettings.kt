@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -97,6 +98,10 @@ fun FirefoxSettingsScreen(
     onSaved: (AppSettings) -> Unit
 ) {
     var settings by remember { mutableStateOf(AppSettings.load(ctx)) }
+    // v1.7: عدّاد إعادة الفحص الذاتي (بلا استدعاء @Composable داخل
+    // remember — الحساب دالة عادية تُقرأ من الملفات فقط).
+    var checkVersion by remember { mutableStateOf(0) }
+    val selfChecks = remember(checkVersion) { runSelfCheck(ctx) }
     // v1.4: بحث يصفّي صفوف الإعدادات بالنص (مطابقة بالعنوان/الوصف).
     var settingsQuery by remember { mutableStateOf("") }
     var settingsSearchOpen by remember { mutableStateOf(false) }
@@ -277,6 +282,29 @@ fun FirefoxSettingsScreen(
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         }
 
+        if (showSection("فحص|تشخيص|ذاتي|مكتبات|محركات")) {
+        Text("فحص ذاتي", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "تشخيصات قراءة فقط — تتحقق من وجود مكتبات المحركات " +
+                "وحالة Tor والعقدة وعمر ذاكرة الخوادم المجانية. " +
+                "لا اتصالات شبكية جديدة هنا.",
+            style = MaterialTheme.typography.bodySmall
+        )
+        selfChecks.forEach { (name, value) ->
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                Text(value, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        OutlinedButton(onClick = { checkVersion++ }) { Text("إعادة الفحص") }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        }
+
         Button(
             onClick = {
                 AppSettings.save(ctx, settings)
@@ -287,18 +315,41 @@ fun FirefoxSettingsScreen(
 
         Text(
             "غير مشمول — بصراحة: لا حساب فايرفوكس ولا مزامنة " +
-                "(Sync)، ولا متجر إضافات (GeckoView لا يثبّت من " +
-                "متجر AMO)، ولا ترجمات ولا ملخصات صفحات مدمجة " +
-                "(ميزات ذكاء اصطناعي في تطبيق فايرفوكس نفسه " +
-                "وليست في محرك GeckoView)، ولا تخزين كلمات مرور " +
-                "داخل المتصفح (الملء التلقائي للنظام فقط). بطاقات " +
-                "التبويبات في نظرة التبويبات هي بطاقات بالعنوان " +
-                "والروابط والشارات — ليست لقطات حية للصفحات، لأن " +
-                "لقطة حية لكل تبويب غير ممكنة عبر العمليات " +
-                "المنفصلة في v1.3.",
+                "(Sync)، ولا متجر إضافات (التثبيت من ملف ‎.xpi " +
+                "موقَّع فقط، لكل تبويب على حدة — v1.7)، ولا ترجمات " +
+                "ولا ملخصات صفحات مدمجة (ميزات ذكاء اصطناعي في " +
+                "تطبيق فايرفوكس نفسه وليست في محرك GeckoView)، " +
+                "ولا تخزين كلمات مرور داخل المتصفح (الملء التلقائي " +
+                "للنظام فقط). بطاقات التبويبات تعرض لقطة حية " +
+                "مصغّرة عند توفرها (v1.7 — تُلتقط عند مغادرة " +
+                "التبويب)، وإلا تعرض العنوان والرابط والشارات.",
             style = MaterialTheme.typography.bodySmall
         )
     }
+}
+
+/** فحص ذاتي خفيف (v1.7): مكتبات المحركات الأصلية + حالة
+ * Tor والعقدة + عمر ذاكرة الخوادم المجانية. قراءة فقط. */
+internal fun runSelfCheck(ctx: Context): List<Pair<String, String>> {
+    val out = ArrayList<Pair<String, String>>()
+    out += "GeckoView" to "141.0.20250806102122 (مضمّن)"
+    val libs = runCatching {
+        File(ctx.applicationInfo.nativeLibraryDir).list()?.toSet() ?: emptySet()
+    }.getOrDefault(emptySet())
+    fun libOk(name: String) = if (libs.contains(name)) "موجودة" else "مفقودة!"
+    out += "محرك Gecko (libxul.so)" to libOk("libxul.so")
+    out += "Tor (libtor.so)" to (libOk("libtor.so") + " — الحالة: " + TorManager.status.value)
+    out += "OpenVPN (libovpn3.so)" to libOk("libovpn3.so")
+    out += "WireGuard (libwg-go.so)" to libOk("libwg-go.so")
+    out += "tun2socks (libhev-socks5-tunnel.so)" to libOk("libhev-socks5-tunnel.so")
+    out += "Mysterium (libgojni.so)" to (libOk("libgojni.so") + " — العقدة: " + MysteriumEngine.nodeState)
+    val cached = FreeServers.loadCached(ctx)
+    out += "ذاكرة الخوادم المجانية" to if (cached == null) {
+        "لا يوجد جلب محفوظ بعد"
+    } else {
+        "آخر جلب: ${cached.fetchedAtText()} — فُحص ${cached.checkedCount} وعمل ${cached.workingCount}"
+    }
+    return out
 }
 
 /** شاشة السجل: الأحدث أولاً، نقرة تفتح الرابط في تبويب. */

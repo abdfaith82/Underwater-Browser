@@ -11,6 +11,7 @@ import android.provider.MediaStore
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.size
@@ -27,8 +28,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -37,6 +40,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,6 +56,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoRuntimeSettings
+import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
@@ -90,12 +95,16 @@ internal object TabRuntime {
  * فتكون الكوكيز والتخزين وتسجيلات الدخول معزولة عن باقي التبويبات. */
 open class TabActivity : ComponentActivity() {
     private var session: GeckoSession? = null
+    // v1.7: لقطة التبويب الحية — مرجع GeckoView + رقم التبويب.
+    private var geckoViewRef: GeckoView? = null
+    private var currentTabId = 1
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CrashLog.install(applicationContext)
         val ctx = this
         val tabId = intent.getIntExtra("tab_id", 1)
+        currentTabId = tabId
         val tab = TabStore.find(ctx, tabId)
         if (tab == null) {
             finish()
@@ -169,6 +178,22 @@ open class TabActivity : ComponentActivity() {
                 }
             }
             return
+        }
+
+        // v1.7: ردّا نداء الإضافات على محرك هذا التبويب
+        // (حوار أذونات التثبيت + تتبّع التفعيل/التعطيل)،
+        // ومشغّل اختيار ملف ‎.xpi للتثبيت.
+        runtime.webExtensionController.promptDelegate = ExtPromptDelegate
+        runtime.webExtensionController.addonManagerDelegate =
+            extAddonDelegate(ctx, tabId)
+        val xpiLauncher = registerForActivityResult(
+            ActivityResultContracts.GetContent()
+        ) { uri ->
+            if (uri != null) {
+                val rt = TabRuntime.runtime
+                if (rt != null) ExtStore.installXpi(ctx, tabId, rt, uri)
+                else ExtUiState.message.value = "المحرك غير جاهز بعد."
+            }
         }
 
         // 4) جلسة ببصمة التبويب + خيارات فايرفوكس على مستوى الجلسة.
@@ -320,6 +345,8 @@ open class TabActivity : ComponentActivity() {
                 var desktopMode by remember { mutableStateOf(tab.uaProfile == "desktop") }
                 var bookmarkNotice by remember { mutableStateOf("") }
                 var extCount by remember { mutableStateOf(-1) }
+                // v1.7: حوار تأكيد تثبيت إضافة (PromptDelegate).
+                val installPrompt by ExtUiState.installPrompt.collectAsState()
                 // v1.4: فتح/طي صفّي "الإضافات" و"المزيد" في القائمة.
                 var extExpanded by remember { mutableStateOf(false) }
                 var moreExpanded by remember { mutableStateOf(false) }
@@ -349,7 +376,7 @@ open class TabActivity : ComponentActivity() {
                 // التحقق من وجودها في AAR 141). لا إضافات مدمجة
                 // في Underwater، فالعدد المتوقع 0 — والصف يقول
                 // ذلك بصراحة بدل ادّعاء متجر.
-                LaunchedEffect(showMenu) {
+                LaunchedEffect(showMenu, extExpanded) {
                     if (showMenu && extCount < 0) {
                         runCatching {
                             runtime.webExtensionController.list().accept { v ->
@@ -547,7 +574,12 @@ open class TabActivity : ComponentActivity() {
                             }
                         }
                         AndroidView(
-                            factory = { c -> GeckoView(c).also { it.setSession(s) } },
+                            factory = { c ->
+                                GeckoView(c).also {
+                                    it.setSession(s)
+                                    geckoViewRef = it
+                                }
+                            },
                             modifier = Modifier.fillMaxWidth().weight(1f)
                         )
                     }
@@ -709,11 +741,11 @@ open class TabActivity : ComponentActivity() {
                                         trailing = { Text(if (extExpanded) "⌃" else "›", style = MaterialTheme.typography.titleMedium) }
                                     )
                                     if (extExpanded) {
-                                        Text(
-                                            "لا يوجد متجر إضافات في GeckoView — الإضافات " +
-                                                "تُثبَّت فقط مدمجة في التطبيق أو من ملف .xpi، " +
-                                                "ولا يثبّت هذا الإصدار من متجر AMO.",
-                                            style = MaterialTheme.typography.bodySmall
+                                        ExtensionsMenuSection(
+                                            ctx = ctx,
+                                            tabId = tabId,
+                                            runtime = runtime,
+                                            onPickXpi = { xpiLauncher.launch("*/*") }
                                         )
                                     }
                                     Row(
@@ -764,7 +796,85 @@ open class TabActivity : ComponentActivity() {
                             }
                         }
                     }
+                    // v1.7: حوار تأكيد تثبيت إضافة — يُكمل نتيجة
+                    // Gecko عند إجابة المستخدم (سماح/رفض)؛ إغلاق
+                    // الحوار نفسه رفض أيضاً حتى لا يعلق التثبيت.
+                    if (installPrompt != null) {
+                        val prompt = installPrompt!!
+                        AlertDialog(
+                            onDismissRequest = {
+                                prompt.result.complete(
+                                    WebExtension.PermissionPromptResponse(false, false)
+                                )
+                                ExtUiState.installPrompt.value = null
+                            },
+                            title = { Text("تثبيت إضافة؟") },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("«${prompt.name}» تطلب الأذونات التالية:")
+                                    prompt.permissions.forEach {
+                                        Text("• $it", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    prompt.origins.forEach {
+                                        Text("• $it", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    if (prompt.permissions.isEmpty() && prompt.origins.isEmpty()) {
+                                        Text(
+                                            "لا أذونات خاصة.",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+                                    Text(
+                                        "ثبّت فقط إضافات تثق بمصدرها — الإضافة " +
+                                            "تستطيع قراءة صفحاتك وتعديلها.",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                            },
+                            confirmButton = {
+                                Button(onClick = {
+                                    prompt.result.complete(
+                                        WebExtension.PermissionPromptResponse(true, true)
+                                    )
+                                    ExtUiState.installPrompt.value = null
+                                }) { Text("تثبيت") }
+                            },
+                            dismissButton = {
+                                OutlinedButton(onClick = {
+                                    prompt.result.complete(
+                                        WebExtension.PermissionPromptResponse(false, false)
+                                    )
+                                    ExtUiState.installPrompt.value = null
+                                }) { Text("إلغاء") }
+                            }
+                        )
+                    }
                 }
+            }
+        }
+    }
+
+    // v1.7: لقطة حية مصغّرة عند مغادرة التبويب — تُحفظ في
+    // filesDir/thumbs ليقرأها مدير التبويبات (عملية أخرى)
+    // ويعرضها على بطاقة التبويب. أفضل جهد: أي فشل يُتجاهل
+    // بصمت وتبقى البطاقة نصية كما قبل.
+    override fun onPause() {
+        super.onPause()
+        val gv = geckoViewRef
+        if (gv != null) {
+            runCatching {
+                gv.capturePixels().accept(
+                    { bmp ->
+                        if (bmp != null) {
+                            Thread {
+                                runCatching {
+                                    TabThumbs.saveThumb(applicationContext, currentTabId, bmp)
+                                }
+                            }.start()
+                        }
+                    },
+                    { _ -> }
+                )
             }
         }
     }
@@ -834,4 +944,79 @@ internal fun buildYaml(tab: TabRecord, profileDir: File, opts: FirefoxOptions): 
     lines += opts.toYamlLines()
     lines += "  intl.accept_languages: \"$langs\""
     return lines.joinToString("\n")
+}
+
+/** قسم الإضافات داخل قائمة ⋮ في التبويب (v1.7): سرد المثبتة
+ * في هذا التبويب فقط، تفعيل/تعطيل، إلغاء تثبيت، وتثبيت من
+ * ملف ‎.xpi. لا متجر AMO — التثبيت من ملف موقَّع فقط. */
+@androidx.compose.runtime.Composable
+fun ExtensionsMenuSection(
+    ctx: Context,
+    tabId: Int,
+    runtime: GeckoRuntime,
+    onPickXpi: () -> Unit
+) {
+    val extList by ExtUiState.extensions.collectAsState()
+    val extLoading by ExtUiState.loading.collectAsState()
+    val extMessage by ExtUiState.message.collectAsState()
+    LaunchedEffect(Unit) { ExtStore.refreshList(ctx, tabId, runtime) }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            "الإضافات مثبّتة في هذا التبويب فقط — كل تبويب ملف " +
+                "تعريف مستقل، فإضافة هنا لا تظهر في تبويب آخر.",
+            style = MaterialTheme.typography.bodySmall
+        )
+        if (extLoading) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CircularProgressIndicator()
+                Text("جارٍ…", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        if (extMessage.isNotEmpty()) {
+            Text(extMessage, style = MaterialTheme.typography.bodyMedium)
+        }
+        if (extList.isEmpty() && !extLoading) {
+            Text(
+                "لا توجد إضافات مثبّتة في هذا التبويب بعد.",
+                style = MaterialTheme.typography.bodyMedium
+            )
+        }
+        extList.forEach { ext ->
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(ext.name, style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        (if (ext.version.isNotBlank()) "${ext.version} • " else "") +
+                            if (ext.enabled) "مفعّلة" else "معطّلة",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    if (ext.description.isNotBlank()) {
+                        Text(ext.description, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                OutlinedButton(onClick = {
+                    ExtStore.setEnabled(ctx, tabId, runtime, ext, !ext.enabled)
+                }) { Text(if (ext.enabled) "تعطيل" else "تفعيل") }
+                OutlinedButton(onClick = {
+                    ExtStore.uninstall(ctx, tabId, runtime, ext)
+                }) { Text("إلغاء") }
+            }
+        }
+        OutlinedButton(
+            onClick = onPickXpi,
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("تثبيت إضافة من ملف ‎.xpi") }
+        Text(
+            "لا يوجد متجر إضافات في GeckoView — التثبيت من ملف " +
+                "‎.xpi موقَّع من Mozilla فقط، ولا يُثبَّت من متجر AMO.",
+            style = MaterialTheme.typography.bodySmall
+        )
+    }
 }

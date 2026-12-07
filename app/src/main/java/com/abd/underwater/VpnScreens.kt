@@ -52,6 +52,9 @@ fun VpnEnginesSection(
     LaunchedEffect(Unit) {
         while (true) {
             delay(2000)
+            // v1.7: مصالحة حالة VPN المحفوظة مع النفق الحقيقي
+            // (إصلاح خلل v1.3 — ملف قديم يقول «متصل» ونفق ميت).
+            VpnEngineController.reconcileState(ctx)
             tick++
         }
     }
@@ -291,7 +294,12 @@ fun VpnEnginesSection(
     // ---- Mysterium ----
     Divider()
     val mystLine = when (MysteriumEngine.nodeState) {
-        "ready" -> "العقدة جاهزة — الرصيد ${MysteriumEngine.balance} MYST"
+        "ready" -> when (MysteriumEngine.connState) {
+            "connected" -> "متصل عبر Mysterium — ${MysteriumEngine.connectedProvider}"
+            "connecting" -> "جارٍ الاتصال بـ Mysterium…"
+            "error" -> "خطأ اتصال: ${MysteriumEngine.connectError}"
+            else -> "العقدة جاهزة — الرصيد ${MysteriumEngine.balance} MYST"
+        }
         "starting" -> "جارٍ تشغيل العقدة…"
         "error" -> "خطأ: ${MysteriumEngine.lastError}"
         else -> "العقدة متوقفة"
@@ -303,8 +311,9 @@ fun VpnEnginesSection(
         onClick = onOpenMysterium
     )
     Text(
-        "الاتصال الكامل غير مُنفَّذ في v1.5 — العقدة والاقتراحات " +
-            "تعمل، والاتصال مُقيَّد برصيد MYST.",
+        "الاتصال الكامل يعمل في v1.7 عند وجود رصيد MYST في هوية " +
+            "مسجَّلة — والشحن (top-up) خارج التطبيق: اشترِ MYST " +
+            "وأرسله إلى عنوان هويتك في شاشة Mysterium.",
         style = MaterialTheme.typography.bodySmall
     )
 }
@@ -346,6 +355,18 @@ fun FreeServersScreen(
                 "فُحص ${result.checkedCount} بروكسي SOCKS5 — عمل منها ${result.workingCount}.",
                 style = MaterialTheme.typography.bodyMedium
             )
+            if (result.sourceCounts.isNotEmpty()) {
+                Text(
+                    "المصادر: " + result.sourceCounts.entries.joinToString(" • ") { "${it.key} ${it.value}" },
+                    style = MaterialTheme.typography.bodySmall
+                )
+                if (result.passedBySource.isNotEmpty()) {
+                    Text(
+                        "عمل منها حسب المصدر: " + result.passedBySource.entries.joinToString(" • ") { "${it.key} ${it.value}" },
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
         }
         Button(
             onClick = { FreeServers.fetchAll(ctx, scope) },
@@ -403,7 +424,11 @@ fun FreeServersScreen(
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text("${s.host}:${s.port}", style = MaterialTheme.typography.titleMedium)
-                        Text("زمن الاستجابة: ${s.latencyMs}ms", style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            "زمن الاستجابة: ${s.latencyMs}ms" +
+                                if (s.source.isNotEmpty()) " • المصدر: ${s.source}" else "",
+                            style = MaterialTheme.typography.bodySmall
+                        )
                     }
                     Button(onClick = {
                         VpnEngineController.connectTun2Socks(ctx, s.host, s.port, "", "", onNeedPermission)
@@ -418,7 +443,7 @@ fun FreeServersScreen(
 /** شاشة Mysterium dVPN (v1.5): عقدة + هوية + رصيد + اقتراحات،
  * والاتصال مُقيَّد بصراحة. */
 @Composable
-fun MysteriumScreen(ctx: Context, onBack: () -> Unit) {
+fun MysteriumScreen(ctx: Context, onBack: () -> Unit, onNeedPermission: (Intent) -> Unit = {}) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -445,6 +470,27 @@ fun MysteriumScreen(ctx: Context, onBack: () -> Unit) {
         }
         if (MysteriumEngine.lastError.isNotEmpty() && MysteriumEngine.nodeState == "error") {
             Text("آخر خطأ: ${MysteriumEngine.lastError}", style = MaterialTheme.typography.bodySmall)
+        }
+        // v1.7: حالة الاتصال + زر قطع.
+        val mystConnLine = when (MysteriumEngine.connState) {
+            "connected" -> "متصل عبر Mysterium — ${MysteriumEngine.connectedProvider}"
+            "connecting" -> "جارٍ الاتصال بـ Mysterium…"
+            "error" -> "خطأ اتصال: ${MysteriumEngine.connectError}"
+            else -> ""
+        }
+        if (mystConnLine.isNotEmpty()) {
+            Text(mystConnLine, style = MaterialTheme.typography.bodyMedium)
+        }
+        if (MysteriumEngine.connState == "connected" || MysteriumEngine.connState == "connecting") {
+            OutlinedButton(onClick = { MysteriumEngine.disconnect() }) { Text("قطع اتصال Mysterium") }
+        }
+        if (MysteriumEngine.identity.isNotEmpty()) {
+            Text(
+                "لشحن الرصيد: اشترِ MYST من أي منصة تداول وأرسله " +
+                    "إلى عنوان هويتك أعلاه — الشحن خارج التطبيق " +
+                    "(لا تدفق دفع داخل Underwater).",
+                style = MaterialTheme.typography.bodySmall
+            )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
@@ -499,16 +545,19 @@ fun MysteriumScreen(ctx: Context, onBack: () -> Unit) {
                         style = MaterialTheme.typography.bodySmall
                     )
                     Button(onClick = {
-                        gateMessage = when (val g = MysteriumEngine.gateFor(p)) {
+                        when (val g = MysteriumEngine.gateFor(p)) {
+                            is MysteriumEngine.ConnectGate.Ready -> {
+                                MysteriumEngine.connect(ctx, p, onNeedPermission)
+                                gateMessage = "جارٍ الاتصال بـ ${p.country} ${p.city}…"
+                            }
                             is MysteriumEngine.ConnectGate.NeedsBalance ->
-                                "يحتاج رصيد MYST — رصيدك الحالي ${g.balance} MYST.\n" +
-                                "اشحن هويتك:\n${g.identity}"
+                                gateMessage = "يحتاج رصيد MYST — رصيدك الحالي ${g.balance} MYST.\n" +
+                                "اشحن هويتك (انسخ العنوان أعلاه):\n${g.identity}"
                             is MysteriumEngine.ConnectGate.NeedsRegistration ->
-                                "هويتك غير مسجلة بعد (الحالة: ${g.status}) — سجّلها " +
+                                gateMessage = "هويتك غير مسجلة بعد (الحالة: ${g.status}) — سجّلها " +
                                 "أولاً من تطبيق Mysterium الرسمي أو عبر بوابة الدفع."
-                            is MysteriumEngine.ConnectGate.NotImplemented -> g.reason
                             MysteriumEngine.ConnectGate.NodeNotReady ->
-                                "العقدة غير جاهزة بعد — شغّلها أولاً."
+                                gateMessage = "العقدة غير جاهزة بعد — شغّلها أولاً."
                         }
                     }) { Text("اتصال") }
                 }
@@ -516,10 +565,9 @@ fun MysteriumScreen(ctx: Context, onBack: () -> Unit) {
         }
         Text(
             "عقدة Mysterium mobile-node 1.30.3 (GPL-3.0). الاتصال " +
-                "الكامل غير مُنفَّذ في v1.5: يحتاج تنفيذ رد نداء " +
-                "WireguardTunnelSetup لبناء نفق أندرويد الفعلي، وتدفق " +
-                "شحن قناة الدفع — لذلك لا يُستدعى الاتصال إطلاقاً " +
-                "هنا، وأي زر اتصال يعرض سبب القيد.",
+                "الكامل مُنفَّذ في v1.7 عبر رد نداء WireguardTunnelSetup " +
+                "في خدمة VPN الخاصة بالتطبيق (نفس نمط التطبيق الرسمي) — " +
+                "يحتاج هوية مسجَّلة + رصيد MYST. الشحن خارج التطبيق.",
             style = MaterialTheme.typography.bodySmall
         )
     }

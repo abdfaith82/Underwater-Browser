@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.VpnService
 import androidx.core.content.ContextCompat
+import com.tim.basevpn.state.ConnectionState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -60,6 +61,7 @@ object VpnEngineController {
         }
         if (except != VpnEngine.MYSTERIUM) {
             MysteriumEngine.disconnect()
+            UnderwaterVpnService.requestMysteriumStop(ctx)
         }
     }
 
@@ -141,6 +143,33 @@ object VpnEngineController {
         UnderwaterState.update(ctx) {
             it.copy(vpnEngine = "none", vpnStatus = "disconnected", vpnDetail = "")
         }
+    }
+
+    /** v1.7 — مصالحة حالة VPN المحفوظة مع النفق الحقيقي
+     * (إصلاح خلل v1.3): إن أُعيد إنشاء عملية المدير تُصفَّر
+     * حالات الذاكرة بينما يبقى الملف المشترك يقول «متصل»
+     * ونفقٌ قد يكون ميتاً. إن قال الملف «متصل» ولم يوجد نفق
+     * حي فعلاً لذلك المحرك، يُصحَّح الملف إلى «غير متصل»
+     * ويُرجع true (لإظهار تنبيه للمستخدم). */
+    fun reconcileState(ctx: Context): Boolean {
+        val s = UnderwaterState.read(ctx)
+        if (s.vpnStatus != "connected") return false
+        val alive = when (s.vpnEngine) {
+            "openvpn" -> VpnController.state == ConnectionState.CONNECTED
+            "wireguard" -> WireGuardEngine.status == "connected"
+            "tun2socks" -> UnderwaterVpnService.running
+            "mysterium" -> MysteriumEngine.connState == "connected"
+            else -> false
+        }
+        if (alive) return false
+        UnderwaterState.update(ctx) {
+            it.copy(
+                vpnEngine = "none",
+                vpnStatus = "disconnected",
+                vpnDetail = "انقطع النفق (أُعيد تشغيل التطبيق أو توقفت الخدمة)"
+            )
+        }
+        return true
     }
 
     /** يُستدعى من عمليات التبويب: هل يوجد نفق يعمل الآن؟ */

@@ -28,7 +28,9 @@ data class TabRecord(
     var language: String,
     var resistFingerprinting: Boolean,
     var trackingProtection: Boolean,
-    var color: Long
+    var color: Long,
+    /** مجموعة التبويب (v1.7): id المجموعة أو "" بلا مجموعة. */
+    var groupId: String = ""
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -44,6 +46,7 @@ data class TabRecord(
         put("resistFingerprinting", resistFingerprinting)
         put("trackingProtection", trackingProtection)
         put("color", color)
+        put("groupId", groupId)
     }
 }
 
@@ -60,7 +63,8 @@ fun tabFromJson(o: JSONObject): TabRecord = TabRecord(
     language = o.optString("language", "ar"),
     resistFingerprinting = o.optBoolean("resistFingerprinting", true),
     trackingProtection = o.optBoolean("trackingProtection", true),
-    color = o.optLong("color", 0xFF1565C0L)
+    color = o.optLong("color", 0xFF1565C0L),
+    groupId = o.optString("groupId", "")
 )
 
 const val MAX_TABS = 6
@@ -162,6 +166,7 @@ object TabStore {
         val tabs = load(ctx).filter { it.id != id }
         save(ctx, tabs)
         deleteProfile(ctx, id)
+        TabThumbs.deleteThumb(ctx, id)
     }
 
     /** يمسح كل التبويبات وملفات تعريفها (خيار «إغلاق التبويبات
@@ -169,7 +174,10 @@ object TabStore {
     fun clearAll(ctx: Context) {
         val tabs = load(ctx)
         save(ctx, emptyList())
-        tabs.forEach { deleteProfile(ctx, it.id) }
+        tabs.forEach {
+            deleteProfile(ctx, it.id)
+            TabThumbs.deleteThumb(ctx, it.id)
+        }
     }
 }
 

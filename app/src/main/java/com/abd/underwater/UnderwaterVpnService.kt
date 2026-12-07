@@ -3,11 +3,13 @@ package com.abd.underwater
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.Context
 import android.content.Intent
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
+import mysterium.WireguardTunnelSetup
 
 /** خدمة VPN الخاصة بـ Underwater (v1.5) — محرك tun2socks.
  *
@@ -31,7 +33,7 @@ import androidx.core.app.NotificationCompat
  * DNS: لا تسريب إلى محلل النظام — البناء يضيف DNS 198.18.0.2
  * (خادم mapdns الداخلي في hev) فيعطي عناوين وهمية 100.64.0.0/10
  * ويُرسل اسم النطاق الأصلي في CONNECT إلى البروكسي البعيد. */
-class UnderwaterVpnService : VpnService() {
+class UnderwaterVpnService : VpnService(), WireguardTunnelSetup {
 
     companion object {
         const val ACTION_CONNECT = "com.abd.underwater.TUN2SOCKS_CONNECT"
@@ -48,6 +50,28 @@ class UnderwaterVpnService : VpnService() {
 
         @Volatile var running = false
         @Volatile var protectionFallback = false
+
+        // ---- وضع Mysterium (v1.7) ----
+        const val ACTION_MYSTERIUM_CONNECT = "com.abd.underwater.MYSTERIUM_CONNECT"
+        const val ACTION_MYSTERIUM_DISCONNECT = "com.abd.underwater.MYSTERIUM_DISCONNECT"
+        const val EXTRA_MYST_PROVIDER = "myst_provider"
+        const val EXTRA_MYST_SERVICE = "myst_service"
+        const val EXTRA_MYST_LABEL = "myst_label"
+
+        @Volatile var mystRunning = false
+        @Volatile var mystProvider = ""
+        @Volatile var mystLastError = ""
+
+        /** طلب إيقاف Mysterium من أي مكان (بلا أثر إن لم يكن يعمل). */
+        fun requestMysteriumStop(ctx: Context) {
+            runCatching {
+                ctx.startService(
+                    Intent(ctx, UnderwaterVpnService::class.java).apply {
+                        action = ACTION_MYSTERIUM_DISCONNECT
+                    }
+                )
+            }
+        }
         /** صحيح إذا رفض البروكسي البعيد UDP ASSOCIATE (يُنسخ من
          * المرحّل أثناء عمل النفق). */
         @Volatile var udpUnsupported = false
@@ -58,6 +82,11 @@ class UnderwaterVpnService : VpnService() {
     private var tunFd: ParcelFileDescriptor? = null
     private var relay: LocalSocksRelay? = null
     private var hevThread: Thread? = null
+
+    // ---- حالة Mysterium (v1.7) ----
+    private var mystBuilder: Builder? = null
+    @Volatile private var mystStopping = false
+    @Volatile private var mystWasConnected = false
 
     /** صحيح فقط أثناء إيقاف صريح من المستخدم (فلا يُسجَّل سقوط). */
     @Volatile private var userStopping = false
@@ -77,8 +106,127 @@ class UnderwaterVpnService : VpnService() {
             ACTION_DISCONNECT -> {
                 Thread { stopTunnel(userInitiated = true) }.start()
             }
+            ACTION_MYSTERIUM_CONNECT -> {
+                val provider = intent.getStringExtra(EXTRA_MYST_PROVIDER).orEmpty()
+                val service = intent.getStringExtra(EXTRA_MYST_SERVICE).orEmpty()
+                val label = intent.getStringExtra(EXTRA_MYST_LABEL).orEmpty()
+                if (provider.isNotBlank()) startMysterium(provider, service, label)
+            }
+            ACTION_MYSTERIUM_DISCONNECT -> {
+                Thread { stopMysterium(userInitiated = true) }.start()
+            }
         }
         return START_STICKY
+    }
+
+    // ---------- وضع Mysterium (v1.7) ----------
+
+    /** بدء نفق Mysterium: الخدمة أمامية أولاً (مهلة النظام)،
+     * ثم العقدة تتصل من خيط خلفية وتستدعي ردّ النداء أدناه
+     * لبناء TUN الفعلي. */
+    private fun startMysterium(provider: String, serviceType: String, label: String) {
+        if (mystRunning || mystStopping) return
+        mystStopping = false
+        mystWasConnected = false
+        mystLastError = ""
+        mystProvider = label
+        startForegroundSafe("Mysterium dVPN — جارٍ الاتصال بـ $label…")
+        mystRunning = true
+        Thread {
+            MysteriumEngine.connectViaService(this, provider, serviceType, label)
+        }.start()
+    }
+
+    /** تُستدعى من المحرك عندما يتصل النفق فعلاً. */
+    fun onMysteriumConnected() {
+        mystWasConnected = true
+        startForegroundSafe("Mysterium dVPN يعمل — $mystProvider")
+    }
+
+    /** تُستدعى من المحرك عندما يفشل connect() قبل قيام النفق. */
+    fun onMysteriumFailed(error: String) {
+        mystLastError = error
+        Thread { stopMysterium(userInitiated = false) }.start()
+    }
+
+    private fun stopMysterium(userInitiated: Boolean) {
+        if (mystStopping) return
+        mystStopping = true
+        runCatching { MysteriumEngine.disconnectNodeOnly() }
+        mystRunning = false
+        mystBuilder = null
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        if (!running) runCatching { stopSelf() }
+        // لا تمسح ملكية محرك آخر إن بدأ أثناء الإيقاف.
+        if (UnderwaterState.read(this).vpnEngine == "mysterium") {
+            if (!userInitiated && mystWasConnected) {
+                VpnEngineController.markDropped(this)
+            } else {
+                VpnEngineController.markStopped(this)
+            }
+        }
+    }
+
+    /** حارس ردّ نداء أصلي (من التطبيق الرسمي): استثناء يهرب
+     * من رد نداء إلى Go يُسقط العملية في المكالمة الأصلية
+     * التالية — يُبتلع هنا ويُسجَّل. لا يُستخدم مع protect /
+     * establish (تلكما تعلنان throws فيُحوَّل خطؤهما إلى
+     * خطأ Go صحيح بدل إخفائه). */
+    private inline fun guardMyst(name: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (t: Throwable) {
+            android.util.Log.e(
+                "MysteriumTun",
+                "Exception escaped native callback '$name' (swallowed)", t
+            )
+        }
+    }
+
+    // رد نداء WireguardTunnelSetup — النمط مطابق للتطبيق الرسمي
+    // (WireguardAndroidTunnelSetup، GPL-3.0)، مع توجيه لكل
+    // تطبيق: النفق يغطي Underwater فقط.
+    override fun newTunnel() {
+        val b = Builder()
+        b.setSession("Underwater • Mysterium")
+        // خارج الحارس عمداً: إن فشل استثناء التطبيق فليفشل
+        // الاتصال بصوت عالٍ بدل نفق يشمل كل التطبيقات بصمت.
+        b.addAllowedApplication(packageName)
+        mystBuilder = b
+    }
+
+    override fun addTunnelAddress(ip: String, prefixLength: Long) =
+        guardMyst("addTunnelAddress") {
+            mystBuilder?.addAddress(ip, prefixLength.toInt())
+        }
+
+    override fun addRoute(route: String, prefixLength: Long) =
+        guardMyst("addRoute") {
+            mystBuilder?.addRoute(route, prefixLength.toInt())
+        }
+
+    override fun addDNS(ip: String) =
+        guardMyst("addDNS") { mystBuilder?.addDnsServer(ip) }
+
+    override fun setMTU(mtu: Long) =
+        guardMyst("setMTU") { mystBuilder?.setMtu(mtu.toInt()) }
+
+    override fun setBlocking(blocking: Boolean) =
+        guardMyst("setBlocking") { mystBuilder?.setBlocking(blocking) }
+
+    override fun setSessionName(session: String) =
+        guardMyst("setSessionName") { mystBuilder?.setSession(session) }
+
+    override fun protect(socket: Long) {
+        val ok = protect(socket.toInt())
+        android.util.Log.i("MysteriumTun", "protect fd=$socket ok=$ok")
+    }
+
+    override fun establish(): Long {
+        val fd = mystBuilder?.establish()?.detachFd()
+            ?: throw IllegalStateException("تعذّر إنشاء واجهة TUN لـ Mysterium")
+        mystBuilder = null
+        return fd.toLong()
     }
 
     private fun startTunnel(host: String, port: Int, user: String, pass: String) {
@@ -222,18 +370,28 @@ class UnderwaterVpnService : VpnService() {
     override fun onRevoke() {
         // النظام ألغى إذن VPN (مستخدم آخر فعّل VPN) — إيقاف نظيف
         // مع تسجيل سقوط إن كان Kill Switch مفعّلاً.
-        Thread { stopTunnel(userInitiated = false) }.start()
+        if (mystRunning) Thread { stopMysterium(userInitiated = false) }.start()
+        if (running) Thread { stopTunnel(userInitiated = false) }.start()
         super.onRevoke()
     }
 
     override fun onDestroy() {
+        if (mystRunning) {
+            runCatching { MysteriumEngine.disconnectNodeOnly() }
+            mystRunning = false
+            mystBuilder = null
+            if (UnderwaterState.read(this).vpnEngine == "mysterium") {
+                if (mystWasConnected) VpnEngineController.markDropped(this)
+                else VpnEngineController.markStopped(this)
+            }
+        }
         runCatching { hev.htproxy.TProxyService.TProxyStopService() }
         cleanup()
         running = false
         super.onDestroy()
     }
 
-    private fun startForegroundSafe() {
+    private fun startForegroundSafe(text: String? = null) {
         try {
             val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -246,7 +404,7 @@ class UnderwaterVpnService : VpnService() {
             val notif: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.ic_lock_lock)
                 .setContentTitle("Underwater VPN")
-                .setContentText("نفق SOCKS5 يعمل — $currentServer")
+                .setContentText(text ?: "نفق SOCKS5 يعمل — $currentServer")
                 .setOngoing(true)
                 .build()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {

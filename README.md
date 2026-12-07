@@ -6,9 +6,82 @@
 للمتصفح كله مع Kill Switch.
 
 - الحزمة: `com.abd.underwater`
-- الإصدار: 1.6 (versionCode 7)
+- الإصدار: 1.7 (versionCode 8)
 - الواجهة: عربية، Jetpack Compose
 - البناء: GitHub Actions دائماً، لا بناء محلي
+
+## v1.7 — اتصال Mysterium الكامل + مجموعات تبويبات + إضافات من ملف + لقطات حية + مصادر SOCKS5 إضافية + إصلاح حالة VPN
+
+- **اتصال Mysterium الكامل (الميزة التي كانت ناقصة):** رد نداء
+  `WireguardTunnelSetup` مُنفَّذ الآن في خدمة VPN الخاصة
+  بالتطبيق (نفس نمط تطبيق mysterium-vpn-mobile الرسمي:
+  `overrideWireguardConnection` ثم `node.connect()` مع
+  `ConnectRequest` — الهوية + المزوّد + `wireguard` +
+  DNS ‏`auto`‏). النفق يُبنى عبر `VpnService.Builder` مع
+  `addAllowedApplication("com.abd.underwater")` (يغطي
+  Underwater فقط كباقي المحركات)، و`establish()` يعيد واصف
+  TUN إلى العقدة، و`protect()` يحمي مقابس WireGuard، وحارس
+  يبتلع الاستثناءات الخارجة من ردّ النداء حتى لا تُسقط
+  العملية (الدرس الرسمي في `NativeCallbackGuard`). زر
+  «اتصال» يعمل فعلاً عند وجود هوية مسجَّلة + رصيد MYST > 0،
+  وحالة الاتصال («جارٍ الاتصال…» / «متصل» / خطأ) تُعرض من
+  رد نداء حالة العقدة، مع زر «قطع».
+- **الشحن خارج التطبيق — بصراحة:** شحن قناة الدفع (top-up)
+  غير مُنفَّذ عمداً في هذه الشريحة. إن كان الرصيد صفراً يبقى
+  زر الاتصال يعرض «يحتاج رصيد MYST» مع عنوان الهوية كاملاً
+  على الشاشة: اشترِ MYST من أي منصة تداول وأرسله إلى ذلك
+  العنوان.
+- **مجموعات التبويبات:** زر ❐ في الشريط العلوي يفتح إدارة
+  المجموعات (إنشاء باسم ولون، إعادة تسمية، حذف — وحذف
+  المجموعة يفك ارتباط تبويباتها). كل تبويب يُسند لمجموعة من
+  حوار التعديل، والشبكة تُصفَّى بشرائط (الكل + كل مجموعة)،
+  ونقطة لون المجموعة تظهر على بطاقتها، وكل شيء محفوظ في
+  `tab-groups.json` فيبقى بعد إعادة التشغيل. بلا سحب وإفلات.
+- **تثبيت إضافات من ملف ‎.xpi:** قائمة ⋮ داخل التبويب →
+  «الإضافات» تعرض الآن المثبتة فعلاً في هذا التبويب (من
+  `WebExtensionController.list()` في GeckoView 141)، مع زر
+  «تثبيت إضافة من ملف ‎.xpi» (يُنسخ الملف أولاً إلى مجلد
+  التطبيق ثم `install(uri, INSTALLATION_METHOD_FROM_FILE)`)،
+  وحوار تأكيد بالأذونات المطلوبة (PromptDelegate — بلا
+  موافقة تلقائية)، وتفعيل/تعطيل/إلغاء تثبيت. حد صادق:
+  الإضافات لكل تبويب على حدة (ملف تعريف مستقل)، ويجب أن
+  يكون الملف موقَّعاً من Mozilla، ولا تثبيت من متجر AMO.
+- **لقطات حية مصغّرة على بطاقات التبويبات:** عند مغادرة
+  التبويب يلتقط `GeckoView.capturePixels()` (موجودة في
+  GeckoView 141 على GeckoView نفسه) لقطة تُحفظ مصغّرة
+  (360 بكسل) في `filesDir/thumbs`، فيعرضها مدير التبويبات
+  (عملية أخرى) على البطاقة. فشل الالتقاط لا يكسر شيئاً —
+  البطاقة تعود للنص. تُحذف اللقطة مع حذف التبويب.
+- **مصادر SOCKS5 إضافية:** TheSpeedX/PROXY-List
+  (`socks5.txt` — مُتحقق منه: 3446 سطراً) و monosans/
+  proxy-list (`proxies/socks5.txt` — مُتحقق منه: 282
+  سطراً؛ أسطر `user:pass@host:port` تُتخطى لأن فاحصنا بلا
+  مصادقة) انضمتا إلى ProxyScrape و Geonode في نفس وحدة
+  الجلب المشتركة (زر شاشة VPN + نافذة اختيار بروكسي
+  التبويب). إزالة مكررات عبر كل المصادر، وخلط بالتناوب حتى
+  40 مرشحاً (حصة عادلة لكل مصدر)، ونفس الفحص الصارم
+  (IP الظاهر يساوي IP البروكسي، وزمن < 3 ثوانٍ، أفضل 10)،
+  واسم المصدر يُحفظ مع كل خادم ويُعرض بجانبه، مع إحصاء
+  لكل مصدر (مرشحون/عمل منهم). PubProxy لم يُوصَل: جلب
+  نقطة نهايته فشل بخطأ شبكة من بيئة البناء ولم يُتحقق منه.
+  قياس 2026-12-07 (فاحص مستقل يطابق فحص التطبيق): 0 من
+  40 عمل في كل مصدر — القائمة الفارغة ما زالت النتيجة
+  المتوقعة غالباً.
+- **إصلاح حالة VPN القديمة (خلل v1.3):** كان ملف الحالة
+  المشتركة يقول «متصل» بعد إعادة إنشاء عملية المدير بينما
+  النفق ميت فعلاً. الآن تُصالَح الحالة مع النفق الحقيقي
+  عند بدء المدير وكل ثانيتين في قسم VPN: يُفحص المحرك
+  المالك حياً (OpenVPN / WireGuard / tun2socks /
+  Mysterium) فإن لم يكن حياً صُحّح الملف إلى «غير متصل».
+- **فحص ذاتي في الإعدادات:** صف «فحص ذاتي» يعرض قراءة
+  فقط: إصدار GeckoView المضمّن، وجود مكتبات المحركات
+  الست (libxul / libtor / libovpn3 / libwg-go /
+  libhev-socks5-tunnel / libgojni)، حالة Tor والعقدة، وعمر
+  ذاكرة الخوادم المجانية — مع زر «إعادة الفحص». بلا
+  اتصالات شبكية جديدة.
+- **شارة الوضع الاحترافي حيّة:** بطاقة التبويب الاحترافي
+  تعرض الآن «VPN: متصل/غير متصل • Tor: يعمل/متوقف»
+  بدل نص ثابت.
 
 ## v1.6 — زر جلب الخوادم المجانية في إعدادات بروكسي التبويب
 
@@ -575,6 +648,82 @@ bottom menu sheet, Settings screen) — the arrangement follows them.
 - قائمة ⋮ بنفس ترتيب فايرفوكس تماماً، وشاشة إعدادات ببحث
   يصفّي الصفوف وترتيب فايرفوكس نفسه.
 
+## What changed in v1.7 (real Mysterium connect + tab groups + extensions from file + live thumbnails + more SOCKS5 sources + VPN state fix)
+
+- **Real Mysterium connect (the unfinished feature):** the
+  `WireguardTunnelSetup` callback is now implemented inside the
+  app's own `UnderwaterVpnService`, following the official
+  mysterium-vpn-mobile pattern (`overrideWireguardConnection`,
+  then `node.connect()` with a `ConnectRequest` — identity +
+  provider + `wireguard` + DNS `auto`). The tunnel is built
+  with `VpnService.Builder` + `addAllowedApplication(
+  "com.abd.underwater")` (Underwater only, like the other
+  engines), `establish()` hands the TUN fd to the node,
+  `protect()` shields the WireGuard sockets, and a guard
+  swallows exceptions escaping native callbacks so they cannot
+  abort the process (the official `NativeCallbackGuard` lesson).
+  The connect button really works with a registered identity +
+  MYST balance > 0; connection status (connecting / connected /
+  error) comes from the node's status callback, with a
+  disconnect button.
+- **Top-up stays out of the app, honestly:** payment-channel
+  funding is not implemented in this slice. With zero balance
+  the connect button keeps showing "needs MYST balance" with
+  the full identity address on screen: buy MYST on any exchange
+  and send it to that address.
+- **Tab groups:** the ❐ button opens group management (create
+  with name + colour, rename, delete — deleting a group
+  unassigns its tabs). Each tab is assigned to a group from the
+  edit dialog, the grid filters by group chips (All + each
+  group), the group colour dot shows on the tab card, and groups
+  persist in `tab-groups.json` across restarts. No drag-and-drop.
+- **Install extensions from a .xpi file:** the tab's ⋮ menu →
+  "Extensions" now lists what's really installed in that tab
+  (`WebExtensionController.list()`, GeckoView 141), with an
+  "install from .xpi file" button (copies the file into the app
+  first, then `install(uri, INSTALLATION_METHOD_FROM_FILE)`), a
+  permission-confirmation dialog (PromptDelegate — never
+  auto-allowed), and enable/disable/uninstall. Honest limit:
+  extensions are per-tab (separate profiles), the file must be
+  Mozilla-signed, and there is no AMO store install.
+- **Live tab thumbnails:** when a tab is left,
+  `GeckoView.capturePixels()` (exists in GeckoView 141 on
+  `GeckoView` itself) captures a frame, saved scaled to 360 px
+  in `filesDir/thumbs`, so the tab manager (another process)
+  shows it on the tab card. A failed capture falls back to the
+  text card silently. Thumbnails are deleted with their tab.
+- **More SOCKS5 sources:** TheSpeedX/PROXY-List (`socks5.txt`
+  — verified: 3446 lines) and monosans/proxy-list
+  (`proxies/socks5.txt` — verified: 282 lines; `user:pass@
+  host:port` lines skipped, our checker has no auth) join
+  ProxyScrape and Geonode in the same shared fetch module (VPN
+  screen button + per-tab picker). Deduped across all sources,
+  round-robin interleaved to 40 candidates (fair share per
+  source), same strict health check (returned IP == proxy IP,
+  latency < 3 s, top 10); each working server keeps its source
+  name, shown next to it, with per-source counts (candidates /
+  passed). PubProxy was NOT wired: fetching its endpoint failed
+  with a network error from the build environment and was never
+  verified. Measured 2026-12-07 (independent checker matching
+  the app's): 0 of 40 worked from every source — an empty list
+  is still the expected result most of the time.
+- **Stale VPN state fixed (v1.3 bug):** the shared state file
+  used to say "connected" after the manager process was
+  recreated while the tunnel was actually dead. State is now
+  reconciled against the real tunnel on manager start and every
+  2 s in the VPN section: the owning engine is checked live
+  (OpenVPN / WireGuard / tun2socks / Mysterium) and a dead
+  "connected" is corrected to "disconnected".
+- **Self-check in Settings:** a read-only "self-check" row
+  shows the bundled GeckoView version, presence of all six
+  engine libraries (libxul / libtor / libovpn3 / libwg-go /
+  libhev-socks5-tunnel / libgojni), Tor and node status, and the
+  free-servers cache age — with a re-check button. No new
+  network calls.
+- **Live Professional badge:** the professional tab card now
+  shows "VPN: connected/disconnected • Tor: running/stopped"
+  instead of static text.
+
 ## What changed in v1.6 (free-servers fetch in per-tab SOCKS5 settings)
 
 - **Per-tab SOCKS5 fetch button** — in the tab edit dialog's
@@ -627,8 +776,9 @@ bottom menu sheet, Settings screen) — the arrangement follows them.
   a real Android tunnel + payment-channel top-up), so
   `node.connect()` is never called and the connect button shows
   the honest gate ("يحتاج رصيد MYST" when balance is zero).
-  The library adds ~54 MB (arm64 `libgojni.so`) — the APK grows
-  from ~205 MB to ~260 MB.
+  **v1.7 completes the connect flow** (see above); top-up is
+  still out of the app. The library adds ~54 MB (arm64
+  `libgojni.so`) — the APK grows from ~205 MB to ~260 MB.
 - **Free-servers button** — fetches VPNGate OpenVPN + free SOCKS5
   lists (ProxyScrape v4, Geonode), health-checks each SOCKS5
   candidate (ipify through the proxy, 8 s timeout, cert
@@ -642,8 +792,9 @@ bottom menu sheet, Settings screen) — the arrangement follows them.
 
 - One tunnel at a time (Android allows exactly one VPN tunnel
   device-wide) — switching engines stops the running one.
-- Mysterium connect is gated and not implemented in this slice
-  (see above) — never presented as working.
+- Mysterium connect was gated and not implemented in v1.5
+  (see above) — completed in v1.7; top-up is still out of
+  the app and the button still gates on MYST balance.
 - Free SOCKS5 lists are nearly empty of working servers right now
   (0/40 measured); the button will often return an empty SOCKS5
   section — that is the honest result.
