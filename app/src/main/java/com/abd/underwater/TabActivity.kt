@@ -243,6 +243,41 @@ open class TabActivity : ComponentActivity() {
              */
             override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
                 val uri = response.uri ?: return
+                // v1.8: اعتراض تنزيلات ‎.xpi في التبويب — زر
+                // «Add to Firefox» في متجر AMO قد يصل هنا
+                // كتنزيل عادي بدل حوار التثبيت (PromptDelegate)،
+                // فيُوجَّه الملف إلى installLocalXpi بدل مجلد
+                // التنزيلات. وإن لم يأتِ جسم قابل للبث يُترك
+                // للمسار العام أدناه (مدير التنزيلات).
+                if (uri.endsWith(".xpi", ignoreCase = true) && response.body != null) {
+                    val xpiBody = response.body!!
+                    Thread {
+                        runCatching {
+                            val name = downloadFileName(uri)
+                                .takeIf { it.endsWith(".xpi", ignoreCase = true) }
+                                ?: "addon.xpi"
+                            val dir = File(ctx.filesDir, "extensions").apply { mkdirs() }
+                            val target = File(
+                                dir,
+                                name.replace(Regex("[^A-Za-z0-9_\\-.]"), "_").take(80)
+                            )
+                            xpiBody.use { input ->
+                                target.outputStream().use { out -> input.copyTo(out) }
+                            }
+                            val rt = TabRuntime.runtime
+                            ctx.runOnUiThread {
+                                if (rt != null) ExtStore.installLocalXpi(ctx, tabId, rt, target)
+                                else ExtUiState.message.value = "المحرك غير جاهز بعد."
+                            }
+                        }.onFailure {
+                            runCatching { xpiBody.close() }
+                            ctx.runOnUiThread {
+                                ExtUiState.message.value = "تعذّر تنزيل الإضافة: ${it.message}"
+                            }
+                        }
+                    }.start()
+                    return
+                }
                 if (response.requestExternalApp) {
                     runCatching {
                         ctx.startActivity(
@@ -351,6 +386,11 @@ open class TabActivity : ComponentActivity() {
                 var extCount by remember { mutableStateOf(-1) }
                 // v1.7: حوار تأكيد تثبيت إضافة (PromptDelegate).
                 val installPrompt by ExtUiState.installPrompt.collectAsState()
+                // v1.8: شاشة سوق الإضافات — تُفتح من المدير
+                // (open_store) أو من صف الإضافات في قائمة ⋮.
+                var showStore by remember {
+                    mutableStateOf(intent.getBooleanExtra("open_store", false))
+                }
                 // v1.4: فتح/طي صفّي "الإضافات" و"المزيد" في القائمة.
                 var extExpanded by remember { mutableStateOf(false) }
                 var moreExpanded by remember { mutableStateOf(false) }
@@ -372,7 +412,7 @@ open class TabActivity : ComponentActivity() {
                     tabIp = "…"
                     Thread {
                         val ip = IpCheck.fetchForTab(tab) ?: "—"
-                        runOnUiThread { tabIp = ip }
+                        ctx.runOnUiThread { tabIp = ip }
                     }.start()
                 }
                 // عدد الإضافات المثبتة من وحدة تحكم الإضافات
@@ -749,7 +789,8 @@ open class TabActivity : ComponentActivity() {
                                             ctx = ctx,
                                             tabId = tabId,
                                             runtime = runtime,
-                                            onPickXpi = { xpiLauncher.launch("*/*") }
+                                            onPickXpi = { xpiLauncher.launch("*/*") },
+                                            onOpenStore = { showMenu = false; showStore = true }
                                         )
                                     }
                                     Row(
@@ -799,6 +840,21 @@ open class TabActivity : ComponentActivity() {
                                 }
                             }
                         }
+                    }
+                    // v1.8: طبقة شاشة سوق الإضافات (ملء الشاشة
+                    // فوق صفحة الويب) — فتح المتجر يغلقها ويحمّل
+                    // رابط AMO في التبويب نفسه.
+                    if (showStore) {
+                        AddonStoreScreen(
+                            ctx = ctx,
+                            tabId = tabId,
+                            runtime = runtime,
+                            onBack = { showStore = false },
+                            onOpenAmo = { url ->
+                                showStore = false
+                                goToUrl(url)
+                            }
+                        )
                     }
                     // v1.7: حوار تأكيد تثبيت إضافة — يُكمل نتيجة
                     // Gecko عند إجابة المستخدم (سماح/رفض)؛ إغلاق
@@ -958,7 +1014,8 @@ fun ExtensionsMenuSection(
     ctx: Context,
     tabId: Int,
     runtime: GeckoRuntime,
-    onPickXpi: () -> Unit
+    onPickXpi: () -> Unit,
+    onOpenStore: () -> Unit
 ) {
     val extList by ExtUiState.extensions.collectAsState()
     val extLoading by ExtUiState.loading.collectAsState()
@@ -970,6 +1027,10 @@ fun ExtensionsMenuSection(
                 "تعريف مستقل، فإضافة هنا لا تظهر في تبويب آخر.",
             style = MaterialTheme.typography.bodySmall
         )
+        OutlinedButton(
+            onClick = onOpenStore,
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("سوق الإضافات (متجر فايرفوكس)") }
         if (extLoading) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1018,8 +1079,9 @@ fun ExtensionsMenuSection(
             modifier = Modifier.fillMaxWidth()
         ) { Text("تثبيت إضافة من ملف ‎.xpi") }
         Text(
-            "لا يوجد متجر إضافات في GeckoView — التثبيت من ملف " +
-                "‎.xpi موقَّع من Mozilla فقط، ولا يُثبَّت من متجر AMO.",
+            "التثبيت من متجر فايرفوكس (AMO) أو من ملف ‎.xpi " +
+                "موقَّع من Mozilla فقط — إضافات كروم وإيدج (.crx) " +
+                "لا تعمل على محرك Gecko ولا يوجد محوّل يعمل.",
             style = MaterialTheme.typography.bodySmall
         )
     }

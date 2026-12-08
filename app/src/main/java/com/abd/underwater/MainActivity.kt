@@ -303,6 +303,54 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // v1.8: فتح سوق الإضافات في تبويب — يعيد استخدام
+                // تبويب يحمل رابط AMO نفسه، وإلا ينشئ تبويباً
+                // جديداً، ويمرّر open_store فيفتح التبويب شاشة
+                // السوق فوق الصفحة (التثبيت يحتاج محرك تبويب،
+                // والمدير نفسه بلا محرك GeckoView).
+                val openStoreTab: () -> Unit = {
+                    val amoUrl = AMO_ANDROID_URL
+                    val existing = TabStore.load(ctx).firstOrNull { it.url == amoUrl }
+                    val storeId = if (existing != null) {
+                        existing.id
+                    } else {
+                        val nid = TabStore.nextFreeId(ctx)
+                        if (nid == null) {
+                            notice = "لا توجد خانة تبويب فارغة (الحد $MAX_TABS)."
+                            null
+                        } else {
+                            val created = TabRecord(
+                                id = nid, title = "سوق الإضافات",
+                                url = amoUrl,
+                                proxyMode = ProxyMode.TOR, socksHost = "", socksPort = 1080,
+                                socksUser = "", socksPass = "", uaProfile = "android",
+                                language = appSettings.defaultLanguage,
+                                resistFingerprinting = true, trackingProtection = true,
+                                color = TAB_COLORS[(nid - 1) % TAB_COLORS.size]
+                            )
+                            TabStore.update(ctx, created)
+                            refreshTabs()
+                            nid
+                        }
+                    }
+                    if (storeId != null) {
+                        AppSettings.updateLastTab(ctx, storeId)
+                        val cls = when (storeId) {
+                            1 -> Tab1Activity::class.java
+                            2 -> Tab2Activity::class.java
+                            3 -> Tab3Activity::class.java
+                            4 -> Tab4Activity::class.java
+                            5 -> Tab5Activity::class.java
+                            else -> Tab6Activity::class.java
+                        }
+                        startActivity(
+                            Intent(ctx, cls)
+                                .putExtra("tab_id", storeId)
+                                .putExtra("open_store", true)
+                                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                        )
+                    }
+                }
                 // v1.3: فتح رابط من السجل/الإشارات في تبويب — يعيد
                 // استخدام تبويب يحمل الرابط نفسه، وإلا ينشئ تبويباً
                 // جديداً إن وُجدت خانة فارغة.
@@ -435,8 +483,13 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                    OutlinedButton(onClick = { showFirefoxOptions = true }) {
-                        Text("خيارات فايرفوكس")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { showFirefoxOptions = true }) {
+                            Text("خيارات فايرفوكس")
+                        }
+                        OutlinedButton(onClick = { openStoreTab() }) {
+                            Text("سوق الإضافات")
+                        }
                     }
 
                     // v1.4: قسم VPN و Tor قابل للطي (افتراضياً مفتوح).
@@ -746,8 +799,8 @@ class MainActivity : ComponentActivity() {
                             "v1.3: نظرة تبويبات شبكية، وقائمة ⋮ داخل التبويب " +
                             "(مشاركة، بحث في الصفحة عبر API حقيقي، موقع سطح " +
                             "مكتب حي، إشارات وسجل وتنزيلات)، وشاشة إعدادات " +
-                            "كاملة. لا مزامنة ولا متجر إضافات ولا ترجمات ولا " +
-                            "ملخصات صفحات — انظر أسفل شاشة الإعدادات. " +
+                            "كاملة. لا مزامنة ولا ترجمات ولا ملخصات صفحات — " +
+                            "انظر أسفل شاشة الإعدادات. " +
                             "v1.5: خدمة VPN خاصة بالتطبيق بتوجيه لكل تطبيق " +
                             "(النفق يغطي Underwater فقط) + WireGuard (استيراد " +
                             "‎.conf، ويُحقن IncludedApplications تلقائياً) + " +
@@ -765,7 +818,10 @@ class MainActivity : ComponentActivity() {
                             "صحي — قوائم SOCKS5 المجانية الآن شبه فارغة، " +
                             "فُحص 40 مرشحاً وعمل منها 0 في آخر قياس). نفق " +
                             "واحد فقط في كل لحظة: تشغيل محرك يوقف الآخر. " +
-                            "الـ APK كبر بنحو 55 ميغا بسبب مكتبة Mysterium.",
+                            "الـ APK كبر بنحو 55 ميغا بسبب مكتبة Mysterium. " +
+                            "v1.8: سوق إضافات (متجر فايرفوكس AMO + قائمة " +
+                            "مختارة بتثبيت بنقرة) — إضافات كروم/إيدج (.crx) " +
+                            "لا تعمل على Gecko ولا يوجد محوّل يعمل.",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }

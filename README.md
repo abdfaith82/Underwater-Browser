@@ -6,9 +6,63 @@
 للمتصفح كله مع Kill Switch.
 
 - الحزمة: `com.abd.underwater`
-- الإصدار: 1.7 (versionCode 8)
+- الإصدار: 1.8 (versionCode 9)
 - الواجهة: عربية، Jetpack Compose
 - البناء: GitHub Actions دائماً، لا بناء محلي
+
+## v1.8 — سوق إضافات فايرفوكس + الحدّ الصادق لمتجري كروم/إيدج
+
+- **الحدّ المُتحقق منه (لا محوّل ولا متجر كروم):** محرك
+  GeckoView لا يعرف حزم كروم (.crx) أصلاً — كلمة "crx" لا
+  تظهر إطلاقاً في ملف classes الخاص بـ AAR (فُحص بمحلّل
+  ملفات صنف + strings)، والتثبيت يفرض ملف ‎.xpi موقَّعاً
+  من Mozilla (`ERROR_SIGNEDSTATE_REQUIRED` من
+  `InstallException`). ومحوّل Chrome Store Foxified ميت
+  منذ 2018: توقف مؤلفه في أيلول 2018، وخدمة foxify.org
+  أُغلقت، وكان يعتمد على واجهات فايرفوكس المكتبي + رفع
+  الإضافة المحوَّلة إلى AMO للتوقيع بحساب مسجَّل. لذلك لا
+  يُشحن محوّل CRX ولا يُدَّعى متجر كروم/إيدج — الشاشة
+  نفسها تشرح ذلك بصراحة، والمتجر العامل هو متجر فايرفوكس
+  AMO وحده.
+- **شاشة «سوق الإضافات»:** زر ظاهر في مدير التبويبات
+  (بجانب «خيارات فايرفوكس») وصف «سوق الإضافات» في قائمة
+  ⋮ داخل التبويب ← «الإضافات». زر المدير يفتح (أو يعيد
+  استخدام) تبويباً برابط AMO ويمرّر `open_store` فيفتح
+  التبويب الشاشة فوق الصفحة — التثبيت يحتاج محرك تبويب،
+  والمدير نفسه بلا محرك GeckoView.
+- **تصفّح AMO داخل تبويب:** صندوق بحث يفتح بحث AMO
+  (`addons.mozilla.org/en-US/android/search/?q=…`) في
+  التبويب نفسه، وزر «فتح المتجر» يفتح
+  `addons.mozilla.org/en-US/android/`. حوار التثبيت
+  (PromptDelegate من v1.7) يتدفق كما هو عند ضغط «Add to
+  Firefox»؛ وإن وصلت الإضافة كتنزيل ‎.xpi عادي، يعترضها
+  `onExternalResponse` في التبويب ويوجّهها إلى
+  `ExtStore.installLocalXpi` بدل مجلد التنزيلات.
+- **قائمة مختارة بتثبيت بنقرة واحدة (مُتحقق منها عبر
+  AMO API v5 بتاريخ 2026-12-08، الحالة "public" للكل):**
+  uBlock Origin ‏(`ublock-origin`، 1.77.4، 6.1 م.ب)‏،
+  Dark Reader ‏(`darkreader`، 4.9.136)‏، Privacy Badger
+  ‏(`privacy-badger17`، 2026.9.15)‏، Bitwarden
+  ‏(`bitwarden-password-manager`، 2026.11.0)‏،
+  SponsorBlock ‏(`sponsorblock`، 6.1.7)‏، Tampermonkey
+  ‏(`tampermonkey`، 5.5.0)‏. الضغطة تحلّ رابط التنزيل عند
+  الطلب عبر `GET /api/v5/addons/addon/{slug}/` (حقل
+  `current_version.file.url`)، فإن فشل الاستدعاء استُخدم
+  الرابط المسجَّل في 2026-12-08. يُتحقق أن الملف يبدأ بـ
+  PK (ZIP) قبل التثبيت، وتُتحقق بصمة SHA-256 المسجَّلة
+  عندما يكون الرابط هو المسجَّل (رابط API أحدث قد يكون
+  إصداراً أجدد ببصمة مختلفة). التثبيت عبر مسار v1.7 نفسه
+  (`install` + `INSTALLATION_METHOD_FROM_FILE`)، وأي فشل
+  يظهر نصه الحقيقي (توقيع/توافق) — لا نجاح صامت أبداً.
+  وحالة «مثبّتة» تُقرأ من `ExtStore` (قائمة التبويب
+  الفعلية).
+- **تحذير Bitwarden بصراحة:** AMO لا تسجّل توافق أندرويد
+  لهذه الإضافة (فايرفوكس مكتبي 91.0 فقط) — سلوكها على
+  أندرويد غير مُتحقق منه، والشاشة تقول ذلك تحتها، وإن رفض
+  التثبيت ظهرت رسالة الخطأ الحقيقية.
+- **بلا تغيير في سلوك v1.7:** الإضافات لكل تبويب على حدة
+  (ملف تعريف مستقل)، وملف ‎.xpi موقَّع فقط، وحالة
+  التفعيل المحلية كما هي.
 
 ## v1.7 — اتصال Mysterium الكامل + مجموعات تبويبات + إضافات من ملف + لقطات حية + مصادر SOCKS5 إضافية + إصلاح حالة VPN
 
@@ -45,7 +99,8 @@
   وحوار تأكيد بالأذونات المطلوبة (PromptDelegate — بلا
   موافقة تلقائية)، وتفعيل/تعطيل/إلغاء تثبيت. حد صادق:
   الإضافات لكل تبويب على حدة (ملف تعريف مستقل)، ويجب أن
-  يكون الملف موقَّعاً من Mozilla، ولا تثبيت من متجر AMO.
+  يكون الملف موقَّعاً من Mozilla، ولا تثبيت من متجر AMO
+  (قبل v1.8 — أضاف السوق).
 - **لقطات حية مصغّرة على بطاقات التبويبات:** عند مغادرة
   التبويب يلتقط `GeckoView.capturePixels()` (موجودة في
   GeckoView 141 على GeckoView نفسه) لقطة تُحفظ مصغّرة
@@ -648,6 +703,62 @@ bottom menu sheet, Settings screen) — the arrangement follows them.
 - قائمة ⋮ بنفس ترتيب فايرفوكس تماماً، وشاشة إعدادات ببحث
   يصفّي الصفوف وترتيب فايرفوكس نفسه.
 
+## What changed in v1.8 (Firefox Add-ons store + honest Chrome/Edge store boundary)
+
+- **Verified boundary (no converter, no Chrome store):**
+  the GeckoView engine has no Chrome-package support at all —
+  the string "crx" occurs zero times in the AAR's classes.jar
+  (checked with a class-file parser + strings), and install
+  enforces a Mozilla-signed .xpi (`ERROR_SIGNEDSTATE_REQUIRED`
+  in `InstallException`). Chrome Store Foxified is dead since
+  2018: its author stopped work in September 2018, the
+  foxify.org converter service is gone, and it relied on
+  desktop-Firefox APIs plus uploading the converted add-on to
+  AMO for signing through a logged-in AMO account. So no CRX
+  converter ships and no Chrome/Edge store is claimed — the
+  store screen itself states this plainly, and the working
+  store is Firefox AMO alone.
+- **"سوق الإضافات" (Add-ons store) screen:** a visible button
+  in the tab manager (next to "خيارات فايرفوكس") and a row in
+  the tab's ⋮ menu → "الإضافات". The manager button opens (or
+  reuses) a tab on the AMO URL and passes `open_store`, so the
+  tab opens the store screen over the page — installs need a
+  tab engine, and the manager process has no GeckoView.
+- **Browse AMO inside a tab:** a search box opens the AMO
+  search URL (`addons.mozilla.org/en-US/android/search/?q=…`)
+  in the same tab, and an "open store" button opens
+  `addons.mozilla.org/en-US/android/`. The v1.7 install-prompt
+  flow (PromptDelegate) flows as-is for AMO's "Add to Firefox";
+  if an add-on instead arrives as a plain .xpi download, the
+  tab's `onExternalResponse` intercepts it and routes it to
+  `ExtStore.installLocalXpi` instead of the Downloads folder.
+- **Curated one-tap list (verified via AMO API v5 on
+  2026-12-08, all status "public"):** uBlock Origin
+  (`ublock-origin`, 1.77.4, 6.1 MB), Dark Reader
+  (`darkreader`, 4.9.136), Privacy Badger
+  (`privacy-badger17`, 2026.9.15), Bitwarden
+  (`bitwarden-password-manager`, 2026.11.0), SponsorBlock
+  (`sponsorblock`, 6.1.7), Tampermonkey (`tampermonkey`,
+  5.5.0). A tap resolves the download URL at tap time via
+  `GET /api/v5/addons/addon/{slug}/`
+  (`current_version.file.url`), falling back to the URL
+  recorded on 2026-12-08 if the API call fails. The file is
+  verified to start with PK (ZIP) before installing, and the
+  recorded SHA-256 is verified when the resolved URL is the
+  recorded one (a newer API URL may be a newer version with a
+  different hash). Install goes through the same v1.7 path
+  (`install` + `INSTALLATION_METHOD_FROM_FILE`), and any
+  failure surfaces its real error text (signature /
+  incompatibility) — never a silent success. The "installed"
+  state is read from `ExtStore` (the tab's real list).
+- **Bitwarden caveat, stated honestly:** AMO lists no Android
+  compatibility for it (desktop Firefox 91.0 only) — its
+  Android behaviour is unverified, the screen says so under
+  the entry, and a refused install shows the real error.
+- **v1.7 behaviour unchanged:** extensions stay per-tab
+  (separate profiles), signed .xpi only, same local
+  enabled-state store.
+
 ## What changed in v1.7 (real Mysterium connect + tab groups + extensions from file + live thumbnails + more SOCKS5 sources + VPN state fix)
 
 - **Real Mysterium connect (the unfinished feature):** the
@@ -685,7 +796,8 @@ bottom menu sheet, Settings screen) — the arrangement follows them.
   permission-confirmation dialog (PromptDelegate — never
   auto-allowed), and enable/disable/uninstall. Honest limit:
   extensions are per-tab (separate profiles), the file must be
-  Mozilla-signed, and there is no AMO store install.
+  Mozilla-signed, and there is no AMO store install (before v1.8,
+  which adds the store).
 - **Live tab thumbnails:** when a tab is left,
   `GeckoView.capturePixels()` (exists in GeckoView 141 on
   `GeckoView` itself) captures a frame, saved scaled to 360 px

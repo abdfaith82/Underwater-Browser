@@ -176,6 +176,48 @@ object ExtStore {
         }
     }
 
+    /** تثبيت ملف ‎.xpi موجود أصلاً في مجلد التطبيق الخاص
+     * (v1.8): من تنزيل قائمة المتجر المختارة أو من تنزيل ‎.xpi
+     * مُعترَض في التبويب. نفس استدعاء المتحكم في v1.7
+     * (install + INSTALLATION_METHOD_FROM_FILE) ونفس رسائل
+     * الخطأ الحقيقية — بلا نسخ إضافي للملف. */
+    fun installLocalXpi(ctx: Context, tabId: Int, runtime: GeckoRuntime, file: File) {
+        ExtUiState.message.value = ""
+        if (!file.exists() || !file.name.endsWith(".xpi", ignoreCase = true)) {
+            ExtUiState.message.value = "الملف ليس ‎.xpi — لم يُثبَّت."
+            return
+        }
+        if (!isXpiFile(file)) {
+            ExtUiState.message.value = "الملف ليس ‎.xpi صالحاً (لا يبدأ بـ PK) — لم يُثبَّت."
+            return
+        }
+        ExtUiState.loading.value = true
+        runCatching {
+            runtime.webExtensionController
+                .install(
+                    Uri.fromFile(file).toString(),
+                    WebExtensionController.INSTALLATION_METHOD_FROM_FILE
+                )
+                .accept(
+                    { ext ->
+                        ExtUiState.loading.value = false
+                        ExtUiState.message.value =
+                            "تم تثبيت «${ext?.metaData?.name ?: file.name}» في هذا التبويب."
+                        refreshList(ctx, tabId, runtime)
+                    },
+                    { err ->
+                        ExtUiState.loading.value = false
+                        ExtUiState.message.value =
+                            "فشل التثبيت: ${err?.message ?: err?.javaClass?.simpleName ?: "خطأ غير معروف"} — " +
+                                "تأكد أن الملف ‎.xpi موقَّع من Mozilla."
+                    }
+                )
+        }.onFailure {
+            ExtUiState.loading.value = false
+            ExtUiState.message.value = "فشل التثبيت: ${it.message}"
+        }
+    }
+
     fun setEnabled(ctx: Context, tabId: Int, runtime: GeckoRuntime, ext: ExtInfo, enable: Boolean) {
         runCatching {
             runtime.webExtensionController.list().accept { v ->
