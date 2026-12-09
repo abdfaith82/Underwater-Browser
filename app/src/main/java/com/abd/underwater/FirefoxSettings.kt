@@ -12,7 +12,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Accessibility
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.FactCheck
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Tab
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
@@ -118,13 +132,17 @@ fun FirefoxSettingsScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            OutlinedButton(onClick = onBack) { Text("←") }
+            IconButton(onClick = onBack) {
+                Icon(Icons.Filled.ArrowBack, contentDescription = "رجوع")
+            }
             Text(
                 "الإعدادات",
                 style = MaterialTheme.typography.headlineMedium,
                 modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
             )
-            OutlinedButton(onClick = { settingsSearchOpen = !settingsSearchOpen }) { Text("⌕") }
+            IconButton(onClick = { settingsSearchOpen = !settingsSearchOpen }) {
+                Icon(Icons.Filled.Search, contentDescription = "بحث في الإعدادات")
+            }
         }
         if (settingsSearchOpen) {
             OutlinedTextField(
@@ -143,7 +161,7 @@ fun FirefoxSettingsScreen(
         )
 
         if (showSection("عام|الصفحة الرئيسية|محرك البحث|Google|DuckDuckGo|Bing")) {
-        Text("عام", style = MaterialTheme.typography.titleMedium)
+        FirefoxSectionHeader("عام", Icons.Filled.Settings)
         Text("الصفحة الرئيسية عند تشغيل التطبيق", style = MaterialTheme.typography.titleSmall)
         SettingsRadioRow(
             "فتح مدير التبويبات",
@@ -170,7 +188,7 @@ fun FirefoxSettingsScreen(
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         }
         if (showSection("التبويبات|إغلاق")) {
-        Text("التبويبات", style = MaterialTheme.typography.titleMedium)
+        FirefoxSectionHeader("التبويبات", Icons.Filled.Tab)
         SettingsRadioRow(
             "إغلاق التبويبات يدوياً",
             !settings.closeTabsOnExit
@@ -183,7 +201,7 @@ fun FirefoxSettingsScreen(
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         }
         if (showSection("الصفحة الرئيسية|آخر تبويب")) {
-        Text("الصفحة الرئيسية", style = MaterialTheme.typography.titleMedium)
+        FirefoxSectionHeader("الصفحة الرئيسية", Icons.Filled.Home)
         Text(
             "نفس إعداد «عام» أعلاه — يعرضه فايرفوكس في المكانين " +
                 "وهو إعداد واحد.",
@@ -201,7 +219,7 @@ fun FirefoxSettingsScreen(
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         }
         if (showSection("التخصيص|المظهر|فاتح|داكن|النظام")) {
-        Text("التخصيص", style = MaterialTheme.typography.titleMedium)
+        FirefoxSectionHeader("التخصيص", Icons.Filled.Palette)
         Text("المظهر", style = MaterialTheme.typography.titleSmall)
         SettingsRadioRow(
             "حسب النظام",
@@ -219,7 +237,7 @@ fun FirefoxSettingsScreen(
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         }
         if (showSection("كلمات المرور")) {
-        Text("كلمات المرور", style = MaterialTheme.typography.titleMedium)
+        FirefoxSectionHeader("كلمات المرور", Icons.Filled.Key)
         SettingsSystemRow(
             "كلمات المرور",
             "Underwater لا يخزّن كلمات مرور أبداً. تُدار كلمات " +
@@ -231,7 +249,7 @@ fun FirefoxSettingsScreen(
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         }
         if (showSection("الملء التلقائي")) {
-        Text("الملء التلقائي", style = MaterialTheme.typography.titleMedium)
+        FirefoxSectionHeader("الملء التلقائي", Icons.Filled.AutoAwesome)
         SettingsSystemRow(
             "الملء التلقائي",
             "إعدادات الملء التلقائي للنظام (العناوين، البطاقات، " +
@@ -242,7 +260,7 @@ fun FirefoxSettingsScreen(
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         }
         if (showSection("إمكانية الوصول|حجم النص")) {
-        Text("إمكانية الوصول", style = MaterialTheme.typography.titleMedium)
+        FirefoxSectionHeader("إمكانية الوصول", Icons.Filled.Accessibility)
         Text(
             "حجم النص (لواجهة مدير التبويبات فقط — لا يتحكم " +
                 "GeckoView بتكبير نص صفحات الويب من هنا).",
@@ -264,7 +282,7 @@ fun FirefoxSettingsScreen(
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         }
         if (showSection("اللغة|العربية|English")) {
-        Text("اللغة", style = MaterialTheme.typography.titleMedium)
+        FirefoxSectionHeader("اللغة", Icons.Filled.Language)
         Text(
             "اللغة الافتراضية للتبويبات الجديدة (تُطبَّق على " +
                 "لغة القبول في المتصفح).",
@@ -283,7 +301,7 @@ fun FirefoxSettingsScreen(
         }
 
         if (showSection("فحص|تشخيص|ذاتي|مكتبات|محركات")) {
-        Text("فحص ذاتي", style = MaterialTheme.typography.titleMedium)
+        FirefoxSectionHeader("فحص ذاتي", Icons.Filled.FactCheck)
         Text(
             "تشخيصات قراءة فقط — تتحقق من وجود مكتبات المحركات " +
                 "وحالة Tor والعقدة وعمر ذاكرة الخوادم المجانية. " +
@@ -370,7 +388,9 @@ fun HistoryScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text("السجل", style = MaterialTheme.typography.headlineMedium)
-            OutlinedButton(onClick = onBack) { Text("رجوع") }
+            IconButton(onClick = onBack) {
+                Icon(Icons.Filled.ArrowBack, contentDescription = "رجوع")
+            }
         }
         OutlinedButton(onClick = {
             HistoryStore.clear(ctx)
@@ -413,7 +433,9 @@ fun BookmarksScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text("الإشارات المرجعية", style = MaterialTheme.typography.headlineMedium)
-            OutlinedButton(onClick = onBack) { Text("رجوع") }
+            IconButton(onClick = onBack) {
+                Icon(Icons.Filled.ArrowBack, contentDescription = "رجوع")
+            }
         }
         if (entries.isEmpty()) {
             Text(
@@ -460,7 +482,9 @@ fun DownloadsScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text("التنزيلات", style = MaterialTheme.typography.headlineMedium)
-            OutlinedButton(onClick = onBack) { Text("رجوع") }
+            IconButton(onClick = onBack) {
+                Icon(Icons.Filled.ArrowBack, contentDescription = "رجوع")
+            }
         }
         Text(
             "الملفات التي نُزّلت عبر بروكسي التبويب تظهر هنا. " +

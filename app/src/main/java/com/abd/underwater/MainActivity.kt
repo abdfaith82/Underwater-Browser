@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -30,6 +31,20 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Checkbox
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tab
+import androidx.compose.material.icons.filled.ViewList
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -430,33 +445,42 @@ class MainActivity : ComponentActivity() {
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             if (FirefoxOptions.load(ctx).privateMode) {
-                                Text(
-                                    "◑ خاص",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = Color.White,
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     modifier = Modifier.background(
                                         FirefoxColors.FirefoxPurple,
                                         RoundedCornerShape(8.dp)
                                     ).padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
+                                ) {
+                                    Icon(
+                                        Icons.Filled.VisibilityOff,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        "خاص",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = Color.White
+                                    )
+                                }
                             }
-                            Text(
-                                "${tabs.size}/$MAX_TABS",
-                                style = MaterialTheme.typography.titleMedium,
-                                modifier = Modifier.background(
-                                    MaterialTheme.colorScheme.surfaceVariant,
-                                    RoundedCornerShape(8.dp)
-                                ).padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
+                            FirefoxTabCountBadge("${tabs.size}/$MAX_TABS")
                         }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            OutlinedButton(onClick = { gridMode = !gridMode }) {
-                                Text(if (gridMode) "☰" else "▦")
+                            IconButton(onClick = { gridMode = !gridMode }) {
+                                Icon(
+                                    if (gridMode) Icons.Filled.ViewList else Icons.Filled.GridView,
+                                    contentDescription = if (gridMode) "عرض قائمة" else "عرض شبكة"
+                                )
                             }
-                            OutlinedButton(onClick = { showGroupsDialog = true }) { Text("❐") }
+                            IconButton(onClick = { showGroupsDialog = true }) {
+                                Icon(Icons.Filled.Folder, contentDescription = "المجموعات")
+                            }
                         }
                     }
                     Text(
@@ -499,7 +523,10 @@ class MainActivity : ComponentActivity() {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("VPN و Tor", style = MaterialTheme.typography.titleMedium)
-                        Text(if (vpnTorExpanded) "▲" else "▼", style = MaterialTheme.typography.titleMedium)
+                        Icon(
+                            if (vpnTorExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = null
+                        )
                     }
                     if (vpnTorExpanded) {
                     // بطاقة VPN الكامل
@@ -654,14 +681,14 @@ class MainActivity : ComponentActivity() {
                     }
                     // v1.4: عنوان القسم فقط — العدّاد في الشريط العلوي،
                     // والبحث وزر + في الشريط السفلي الثابت أسفل الشاشة.
-                    Text("التبويبات", style = MaterialTheme.typography.titleMedium)
+                    FirefoxSectionHeader("التبويبات", Icons.Filled.Tab)
                     if (shownTabs.isEmpty() && tabQuery.isNotBlank()) {
                         Text("لا توجد تبويبات مطابقة للبحث.", style = MaterialTheme.typography.bodyMedium)
                     }
                     shownTabs.chunked(if (gridMode) 2 else 1).forEach { rowTabs ->
                         Row(
                             Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             rowTabs.forEach { tab ->
                                 Card(
@@ -670,7 +697,7 @@ class MainActivity : ComponentActivity() {
                                             containerColor = MaterialTheme.colorScheme.surface
                                         )
                                     ) {
-                                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         // v1.7: لقطة حية مصغّرة عند توفرها.
                                         val thumbBitmap = remember(tabsVersion, tab.id) {
                                             TabThumbs.loadThumb(ctx, tab.id)?.asImageBitmap()
@@ -713,7 +740,9 @@ class MainActivity : ComponentActivity() {
                                                 style = MaterialTheme.typography.titleMedium,
                                                 modifier = Modifier.weight(1f)
                                             )
-                                            OutlinedButton(onClick = { deletingTab = tab }) { Text("✕") }
+                                            IconButton(onClick = { deletingTab = tab }) {
+                                                Icon(Icons.Filled.Close, contentDescription = "حذف التبويب")
+                                            }
                                         }
                                         if (privateModeOn) {
                                             Text(
@@ -836,7 +865,7 @@ class MainActivity : ComponentActivity() {
                         value = tabQuery,
                         onValueChange = { tabQuery = it },
                         placeholder = { Text("بحث في التبويبات") },
-                        leadingIcon = { Text("⌕") },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                         modifier = Modifier.weight(1f),
                         singleLine = true,
                         shape = RoundedCornerShape(24.dp)
@@ -849,7 +878,7 @@ class MainActivity : ComponentActivity() {
                             contentColor = Color.White
                         ),
                         shape = RoundedCornerShape(16.dp)
-                    ) { Text("+", style = MaterialTheme.typography.titleLarge) }
+                    ) { Icon(Icons.Filled.Add, contentDescription = "تبويب جديد") }
                 }
                 }
                 }
@@ -1036,7 +1065,14 @@ fun TabEditDialog(
                             showSocksPicker = true
                         },
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text("🌐 جلب خوادم مجانية") }
+                    ) {
+                        Icon(
+                            Icons.Filled.Public,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text("جلب خوادم مجانية")
+                    }
                     Text(
                         "تحذير: البروكسيات العامة المجانية غير آمنة للجلسات " +
                             "المسجّلة — استخدمها للصفحات العامة فقط.",
@@ -1135,7 +1171,7 @@ fun SocksPickerDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("🌐 خوادم SOCKS5 مجانية") },
+        title = { Text("خوادم SOCKS5 مجانية") },
         text = {
             Column(
                 Modifier.verticalScroll(rememberScrollState()),

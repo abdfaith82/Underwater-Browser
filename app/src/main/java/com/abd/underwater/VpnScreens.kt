@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -16,6 +17,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Divider
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -80,7 +85,10 @@ fun VpnEnginesSection(
     Button(
         onClick = onOpenFreeServers,
         modifier = Modifier.fillMaxWidth()
-    ) { Text("🌐 جلب خوادم مجانية") }
+    ) {
+        Icon(Icons.Filled.Public, contentDescription = null, modifier = Modifier.size(18.dp))
+        Text("جلب خوادم مجانية")
+    }
     Text(
         "يجلب قائمة VPNGate OpenVPN + بروكسيات SOCKS5 مجانية " +
             "ويفحصها قبل عرضها — الجلب يدوي فقط بهذا الزر.",
@@ -94,7 +102,7 @@ fun VpnEnginesSection(
         else -> "غير متصل"
     }
     FirefoxMenuRow(
-        icon = "🛡",
+        icon = Icons.Filled.Shield,
         title = "OpenVPN — VPNGate",
         subtitle = "الحالة: $ovpnLine — الأزرار أعلاه (اتصال/قطع/تدوير)",
         onClick = null
@@ -305,7 +313,7 @@ fun VpnEnginesSection(
         else -> "العقدة متوقفة"
     }
     FirefoxMenuRow(
-        icon = "🌐",
+        icon = Icons.Filled.Public,
         title = "Mysterium dVPN",
         subtitle = mystLine,
         onClick = onOpenMysterium
@@ -335,7 +343,18 @@ fun FreeServersScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("🌐 خوادم مجانية", style = MaterialTheme.typography.titleLarge)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    Icons.Filled.Public,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(24.dp)
+                )
+                Text("خوادم مجانية", style = MaterialTheme.typography.titleLarge)
+            }
             OutlinedButton(onClick = onBack) { Text("رجوع") }
         }
         val result = FreeServers.lastResult

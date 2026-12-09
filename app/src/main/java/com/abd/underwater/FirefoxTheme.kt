@@ -8,9 +8,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -19,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -129,11 +133,53 @@ fun FirefoxTheme(
     )
 }
 
-/** صف قائمة بأسلوب فايرفوكس: أيقونة نصية + عنوان + وصف
- * رمادي + محتوى لاحق (حبة تبديل أو سهم). النقرة اختيارية. */
+/** شارة عدّاد التبويبات بأسلوب فايرفوكس (v1.9): مربع
+ * مستدير 8dp بخلفية سطح ثانوية يحمل العدّاد («3/6») —
+ * بديل نص «3/6» العاري في v1.4–v1.8. */
+@Composable
+fun FirefoxTabCountBadge(countText: String) {
+    Box(
+        Modifier.background(
+            MaterialTheme.colorScheme.surfaceVariant,
+            RoundedCornerShape(8.dp)
+        ).padding(horizontal = 10.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(countText, style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+/** عنوان قسم بأسلوب فايرفوكس (v1.9): أيقونة متجهة زرقاء +
+ * عنوان + فاصل — يوحّد عناوين أقسام الإعدادات والمدير
+ * والمتجر بدل نصوص عناوين مبعثرة بلا فاصل. */
+@Composable
+fun FirefoxSectionHeader(title: String, icon: ImageVector? = null) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (icon != null) {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Text(title, style = MaterialTheme.typography.titleMedium)
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+    }
+}
+
+/** صف قائمة بأسلوب فايرفوكس: أيقونة متجهة + عنوان + وصف
+ * رمادي + محتوى لاحق (حبة تبديل أو سهم). النقرة اختيارية.
+ * v1.9: الأيقونة ImageVector بدل حرف نصي (★/◍/⌕…) — الحروف
+ * النصية كانت تعتمد على الخط وتظهر بأحجام غير متسقة. */
 @Composable
 fun FirefoxMenuRow(
-    icon: String,
+    icon: ImageVector,
     title: String,
     subtitle: String?,
     onClick: (() -> Unit)?,
@@ -145,10 +191,11 @@ fun FirefoxMenuRow(
             .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
+        Icon(
             icon,
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(end = 12.dp)
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(end = 12.dp).size(24.dp)
         )
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
@@ -185,10 +232,11 @@ fun FirefoxTogglePill(checked: Boolean, onClick: () -> Unit) {
 }
 
 /** زر فعل في صف أفعال القائمة: أيقونة فوق تسمية، بأسلوب
- * صف رجوع/تقدم/مشاركة/تحديث في فايرفوكس. */
+ * صف رجوع/تقدم/مشاركة/تحديث في فايرفوكس. v1.9: أيقونة
+ * متجهة بدل حرف نصي (←/→/↗/↻…). */
 @Composable
 fun FirefoxMenuAction(
-    glyph: String,
+    icon: ImageVector,
     label: String,
     enabled: Boolean,
     onClick: () -> Unit
@@ -201,7 +249,7 @@ fun FirefoxMenuAction(
     ) {
         val color = if (enabled) MaterialTheme.colorScheme.onSurface
         else MaterialTheme.colorScheme.onSurfaceVariant
-        Text(glyph, style = MaterialTheme.typography.titleLarge, color = color)
+        Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(24.dp))
         Text(label, style = MaterialTheme.typography.bodySmall, color = color)
     }
 }

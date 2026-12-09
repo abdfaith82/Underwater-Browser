@@ -30,9 +30,34 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowForward
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DesktopWindows
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.TextButton
@@ -512,43 +537,59 @@ open class TabActivity : ComponentActivity() {
                         // قائمة ⋮. أزرار الرجوع/التقدم/التحديث انتقلت
                         // إلى قائمة ⋮. زر "التبويبات" السابق أُزيل من
                         // الشريط — الرجوع للمدير بزر رجوع النظام.
+                        // v1.9: شريط علوي بأيقونات متجهة — درع + حبة
+                        // عنوان (قفل + نص) بزوايا 16dp + نجمة حفظ +
+                        // زر + + شارة عدّاد تبويبات مربعة مستديرة +
+                        // قائمة ⋮. الشريط فوق المحتوى دائماً: شاشة
+                        // المتجر الآن تحته لا فوقه (إصلاح تداخل v1.8).
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("◈", style = MaterialTheme.typography.titleMedium)
+                            Icon(
+                                Icons.Filled.Shield,
+                                contentDescription = "الحماية",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(24.dp)
+                            )
                             OutlinedTextField(
                                 value = addressText,
                                 onValueChange = { addressText = it },
                                 modifier = Modifier.weight(1f),
                                 singleLine = true,
-                                shape = RoundedCornerShape(24.dp),
+                                shape = RoundedCornerShape(16.dp),
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Filled.Lock,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                                 keyboardActions = KeyboardActions(onGo = { goToUrl(addressText) })
                             )
-                            OutlinedButton(onClick = {
+                            IconButton(onClick = {
                                 val added = BookmarkStore.add(ctx, currentTitle, currentUrl)
                                 bookmarkNotice = if (added) "تم حفظ الصفحة في الإشارات."
                                 else "الصفحة محفوظة مسبقاً في الإشارات."
-                            }) { Text("★") }
-                            OutlinedButton(onClick = {
+                            }) {
+                                Icon(Icons.Filled.StarBorder, contentDescription = "حفظ في الإشارات")
+                            }
+                            IconButton(onClick = {
                                 startActivity(
                                     Intent(ctx, MainActivity::class.java)
                                         .putExtra("create_tab", true)
                                         .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
                                 )
                                 finish()
-                            }) { Text("+") }
-                            Text(
-                                "${TabStore.load(ctx).size}/$MAX_TABS",
-                                style = MaterialTheme.typography.labelLarge,
-                                modifier = Modifier.background(
-                                    MaterialTheme.colorScheme.surfaceVariant,
-                                    RoundedCornerShape(8.dp)
-                                ).padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                            OutlinedButton(onClick = { showMenu = true }) { Text("⋮") }
+                            }) {
+                                Icon(Icons.Filled.Add, contentDescription = "تبويب جديد")
+                            }
+                            FirefoxTabCountBadge("${TabStore.load(ctx).size}/$MAX_TABS")
+                            IconButton(onClick = { showMenu = true }) {
+                                Icon(Icons.Filled.MoreVert, contentDescription = "القائمة")
+                            }
                         }
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 12.dp),
@@ -602,12 +643,13 @@ open class TabActivity : ComponentActivity() {
                                 )
                                 Button(onClick = { runFind(GeckoSession.FINDER_FIND_FORWARD) }) { Text("بحث") }
                                 OutlinedButton(onClick = { runFind(GeckoSession.FINDER_FIND_BACKWARDS) }) { Text("السابق") }
-                                OutlinedButton(onClick = {
+                                IconButton(onClick = {
                                     runCatching { s.finder.clear() }
                                     findActive = false
                                     findQuery = ""
-                                    findStatus = ""
-                                }) { Text("✕") }
+                                }) {
+                                    Icon(Icons.Filled.Close, contentDescription = "إغلاق البحث")
+                                }
                             }
                             if (findStatus.isNotEmpty()) {
                                 Text(
@@ -617,15 +659,32 @@ open class TabActivity : ComponentActivity() {
                                 )
                             }
                         }
-                        AndroidView(
-                            factory = { c ->
-                                GeckoView(c).also {
-                                    it.setSession(s)
-                                    geckoViewRef = it
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth().weight(1f)
-                        )
+                        // v1.9 (إصلاح تداخل المتجر): شاشة المتجر هنا —
+                        // تحت الشريط وصفوف الحالة، مكان عرض الويب
+                        // (weight 1f)، لا طبقة ملء شاشة فوقهما.
+                        if (showStore) {
+                            AddonStoreScreen(
+                                ctx = ctx,
+                                tabId = tabId,
+                                runtime = runtime,
+                                onBack = { showStore = false },
+                                onOpenAmo = { url ->
+                                    showStore = false
+                                    goToUrl(url)
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        } else {
+                            AndroidView(
+                                factory = { c ->
+                                    GeckoView(c).also {
+                                        it.setSession(s)
+                                        geckoViewRef = it
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth().weight(1f)
+                            )
+                        }
                     }
                     if (blocked) {
                         Box(
@@ -720,9 +779,9 @@ open class TabActivity : ComponentActivity() {
                                         Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceEvenly
                                     ) {
-                                        FirefoxMenuAction("←", "رجوع", canBack) { s.goBack(); showMenu = false }
-                                        FirefoxMenuAction("→", "تقدم", canFwd) { s.goForward(); showMenu = false }
-                                        FirefoxMenuAction("↗", "مشاركة", true) {
+                                        FirefoxMenuAction(Icons.Filled.ArrowBack, "رجوع", canBack) { s.goBack(); showMenu = false }
+                                        FirefoxMenuAction(Icons.Filled.ArrowForward, "تقدم", canFwd) { s.goForward(); showMenu = false }
+                                        FirefoxMenuAction(Icons.Filled.Share, "مشاركة", true) {
                                             val send = Intent(Intent.ACTION_SEND).apply {
                                                 type = "text/plain"
                                                 putExtra(Intent.EXTRA_TEXT, currentUrl)
@@ -730,12 +789,12 @@ open class TabActivity : ComponentActivity() {
                                             startActivity(Intent.createChooser(send, "مشاركة الرابط"))
                                             showMenu = false
                                         }
-                                        FirefoxMenuAction("↻", "تحديث", true) { s.reload(); showMenu = false }
+                                        FirefoxMenuAction(Icons.Filled.Refresh, "تحديث", true) { s.reload(); showMenu = false }
                                     }
                                     // v1.4: صف VPN بأسلوب فايرفوكس — كرة أرضية +
                                     // حبة Off/متصل + سهم؛ النقرة كلها تبدّل النفق.
                                     FirefoxMenuRow(
-                                        icon = "◍",
+                                        icon = Icons.Filled.VpnKey,
                                         title = "VPN",
                                         subtitle = "$vpnLine — يبدّل نفق المتصفح كله، " +
                                             "ويُنفَّذ من المدير ثم يُعاد فتح التبويب.",
@@ -743,12 +802,12 @@ open class TabActivity : ComponentActivity() {
                                         trailing = {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 FirefoxTogglePill(shared.vpnStatus == "connected") { toggleVpn() }
-                                                Text(" ›", style = MaterialTheme.typography.titleMedium)
+                                                Icon(Icons.Filled.ChevronRight, contentDescription = null)
                                             }
                                         }
                                     )
                                     FirefoxMenuRow(
-                                        icon = "★",
+                                        icon = Icons.Filled.Star,
                                         title = "حفظ الصفحة في الإشارات",
                                         subtitle = null,
                                         onClick = {
@@ -757,17 +816,17 @@ open class TabActivity : ComponentActivity() {
                                             else "الصفحة محفوظة مسبقاً في الإشارات."
                                             showMenu = false
                                         },
-                                        trailing = { Text("›", style = MaterialTheme.typography.titleMedium) }
+                                        trailing = { Icon(Icons.Filled.ChevronRight, contentDescription = null) }
                                     )
                                     FirefoxMenuRow(
-                                        icon = "⌕",
+                                        icon = Icons.Filled.Search,
                                         title = "البحث في الصفحة",
                                         subtitle = null,
                                         onClick = { findActive = true; showMenu = false },
-                                        trailing = { Text("›", style = MaterialTheme.typography.titleMedium) }
+                                        trailing = { Icon(Icons.Filled.ChevronRight, contentDescription = null) }
                                     )
                                     FirefoxMenuRow(
-                                        icon = "▭",
+                                        icon = Icons.Filled.DesktopWindows,
                                         title = "موقع سطح المكتب",
                                         subtitle = if (desktopMode) "يعرض نسخة سطح المكتب"
                                         else "يعرض نسخة الهاتف",
@@ -777,12 +836,12 @@ open class TabActivity : ComponentActivity() {
                                         }
                                     )
                                     FirefoxMenuRow(
-                                        icon = "⊞",
+                                        icon = Icons.Filled.Extension,
                                         title = "الإضافات",
                                         subtitle = "جرّب إضافة موصى بها — المثبتة: " +
                                             if (extCount < 0) "…" else extCount.toString(),
                                         onClick = { extExpanded = !extExpanded },
-                                        trailing = { Text(if (extExpanded) "⌃" else "›", style = MaterialTheme.typography.titleMedium) }
+                                        trailing = { Icon(if (extExpanded) Icons.Filled.ExpandLess else Icons.Filled.ChevronRight, contentDescription = null) }
                                     )
                                     if (extExpanded) {
                                         ExtensionsMenuSection(
@@ -801,10 +860,10 @@ open class TabActivity : ComponentActivity() {
                                             ).padding(vertical = 8.dp),
                                         horizontalArrangement = Arrangement.SpaceEvenly
                                     ) {
-                                        FirefoxMenuAction("◷", "السجل", true) { openManagerScreen("history") }
-                                        FirefoxMenuAction("★", "الإشارات", true) { openManagerScreen("bookmarks") }
-                                        FirefoxMenuAction("↓", "التنزيلات", true) { openManagerScreen("downloads") }
-                                        FirefoxMenuAction("●", "كلمات المرور", true) {
+                                        FirefoxMenuAction(Icons.Filled.History, "السجل", true) { openManagerScreen("history") }
+                                        FirefoxMenuAction(Icons.Filled.Star, "الإشارات", true) { openManagerScreen("bookmarks") }
+                                        FirefoxMenuAction(Icons.Filled.Download, "التنزيلات", true) { openManagerScreen("downloads") }
+                                        FirefoxMenuAction(Icons.Filled.Key, "كلمات المرور", true) {
                                             runCatching {
                                                 startActivity(Intent(AUTOFILL_SETTINGS_ACTION))
                                             }
@@ -814,11 +873,11 @@ open class TabActivity : ComponentActivity() {
                                     // v1.4: صف "المزيد" — يفتح الملاحظات الصادقة
                                     // (كلمات المرور من النظام، لا تخزين داخل التطبيق).
                                     FirefoxMenuRow(
-                                        icon = "⋯",
+                                        icon = Icons.Filled.MoreHoriz,
                                         title = "المزيد",
                                         subtitle = null,
                                         onClick = { moreExpanded = !moreExpanded },
-                                        trailing = { Text(if (moreExpanded) "⌃" else "›", style = MaterialTheme.typography.titleMedium) }
+                                        trailing = { Icon(if (moreExpanded) Icons.Filled.ExpandLess else Icons.Filled.ChevronRight, contentDescription = null) }
                                     )
                                     if (moreExpanded) {
                                         Text(
@@ -828,34 +887,21 @@ open class TabActivity : ComponentActivity() {
                                         )
                                     }
                                     FirefoxMenuRow(
-                                        icon = "⚙",
+                                        icon = Icons.Filled.Settings,
                                         title = "الإعدادات",
                                         subtitle = null,
                                         onClick = {
                                             showMenu = false
                                             openManagerScreen("settings")
                                         },
-                                        trailing = { Text("›", style = MaterialTheme.typography.titleMedium) }
+                                        trailing = { Icon(Icons.Filled.ChevronRight, contentDescription = null) }
                                     )
                                 }
                             }
                         }
                     }
-                    // v1.8: طبقة شاشة سوق الإضافات (ملء الشاشة
-                    // فوق صفحة الويب) — فتح المتجر يغلقها ويحمّل
-                    // رابط AMO في التبويب نفسه.
-                    if (showStore) {
-                        AddonStoreScreen(
-                            ctx = ctx,
-                            tabId = tabId,
-                            runtime = runtime,
-                            onBack = { showStore = false },
-                            onOpenAmo = { url ->
-                                showStore = false
-                                goToUrl(url)
-                            }
-                        )
-                    }
+                    // v1.9: شاشة المتجر لم تعد طبقة ملء شاشة هنا —
+                    // تُرسم داخل عمود التبويب تحت الشريط (أعلاه).
                     // v1.7: حوار تأكيد تثبيت إضافة — يُكمل نتيجة
                     // Gecko عند إجابة المستخدم (سماح/رفض)؛ إغلاق
                     // الحوار نفسه رفض أيضاً حتى لا يعلق التثبيت.

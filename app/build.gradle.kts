@@ -17,8 +17,8 @@ android {
         // أندرويد 14) أعلى بكثير.
         minSdk = 29
         targetSdk = 34
-        versionCode = 9
-        versionName = "1.8"
+        versionCode = 10
+        versionName = "1.9"
         ndk { abiFilters += "arm64-v8a" }
     }
 
@@ -68,6 +68,11 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
+    // v1.9: أيقونات Material المتجهة (الحزمة الموسّعة) —
+    // تُدار نسختها من Compose BOM 2024.02.00 (1.6.1، مُتحقق
+    // منها على Maven Central: BOM 2024.02.00 يثبّت
+    // material-icons-extended على 1.6.1، و2024.02.01 على 1.6.2).
+    implementation("androidx.compose.material:material-icons-extended")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
 
     // محرك فايرفوكس الحقيقي (GeckoView 141 — أحدث إصدار يقبل

@@ -911,3 +911,102 @@ bottom menu sheet, Settings screen) — the arrangement follows them.
   (0/40 measured); the button will often return an empty SOCKS5
   section — that is the honest result.
 - The APK is now ~260 MB (Mysterium's native library).
+
+## ما تغيّر في v1.9 (إصلاح تداخل شاشة المتجر + واجهة احترافية بأيقونات متجهة)
+
+- **خلل التداخل في v1.8 — السبب والإصلاح:** كانت شاشة «سوق الإضافات»
+  تُرسم كشقيق أخير داخل `Box(Modifier.fillMaxSize())` في `TabActivity`،
+  وجذرها `Column` بملء الشاشة بلا خلفية وبلا إزاحة علوية — فبدأ عنوانها
+  «سوق الإضافات» وفقرتها التمهيدية من y=0 فوق شريط التبويب (الدرع +
+  حبة العنوان + ★ + + + العدّاد + ⋮) وفوق صفحة الويب معاً، وتداخلت
+  سطور الفقرة المختلطة الاتجاه (عربي + AMO / ‎.crx / Gecko) بعضها مع
+  بعض. الإصلاح: تُرسم الشاشة الآن داخل عمود التبويب نفسه، تحت الشريط
+  وصفوف الحالة، مكان عرض الويب (`weight 1f`)، بسطح معتم خاص بها
+  (`Surface` بلون الخلفية)، وقائمتها `LazyColumn` بحواف 16dp — فلا
+  عنصر فيها يستطيع الوصول تحت الشريط. والفقرة التمهيدية مقسّمة إلى
+  فقرات قصيرة منفصلة، وكل رمز لاتيني (AMO / ‎.xpi / ‎.crx / Gecko /
+  Add to Firefox) في `Text` مستقل داخل `Row` حتى لا يدمجه اتجاه RTL
+  مع النص العربي. والشاشات الأخرى من الفئة نفسها مُدقَّقة: شاشة الحجب
+  (Kill Switch) طبقة ملء شاشة مقصودة بخلفية معتمة ومحتوى خاص بها،
+  وقائمة ⋮ ورقة سفلية، وحوارات التعديل `AlertDialog` — لا شيء منها
+  يرسم نصاً تحت شريط.
+- **أيقونات متجهة حقيقية:** أُضيفت `androidx.compose.material:material-icons-extended`
+  (تُدار من Compose BOM 2024.02.00 → الإصدار 1.6.1، مُتحقق منه على
+  Maven Central)، واستُبدلت كل الأيقونات الحرفية النصية (★ ⋮ ◈ ◍ ⌕
+  ▭ ⊞ ⋯ ⚙ ← → ↗ ↻ ◷ ↓ ● ✕ ⌃ › ▲ ▼ ☰ ▦ ❐ ◑ 🛡 🌐) بأيقونات `ImageVector`
+  في كل الشاشات: `FirefoxMenuRow` و`FirefoxMenuAction` تأخذان الآن
+  `ImageVector` بدل `String`.
+- **شريط التبويب:** درع متجه أزرق + حبة عنوان بأيقونة قفل وزوايا 16dp +
+  زر نجمة (حفظ) + زر + + شارة عدّاد تبويبات جديدة `FirefoxTabCountBadge`
+  (مربع مستدير بأسلوب فايرفوكس) + زر ⋮ — بتباعد منتظم ولا تداخل مع
+  المحتوى تحته.
+- **المدير / شبكة التبويبات:** شارة «خاص» بأيقونة، عدّاد بالشارة الجديدة،
+  تبديل شبكة/قائمة وزر مجموعات بأيقونات متجهة، عنوان قسم `FirefoxSectionHeader`
+  (أيقونة + عنوان + فاصل)، بطاقات بتباعد 12dp وحشو 12dp مع اللقطة والعنوان
+  والرابط ونقطة لون المجموعة، وحبة البحث السفلية + زر + بأيقونة.
+- **قائمة ⋮:** نفس الترتيب، بأيقونات متجهة (رجوع/تقدم/مشاركة/تحديث،
+  VPN، إشارات، بحث في الصفحة، سطح مكتب، إضافات، سجل/إشارات/تنزيلات/
+  كلمات مرور، المزيد، إعدادات) وأسهم `ChevronRight`/`ExpandLess`.
+- **الإعدادات:** عناوين أقسام موحّدة بأيقونات (`FirefoxSectionHeader`:
+  عام، التبويبات، الصفحة الرئيسية، التخصيص، كلمات المرور، الملء التلقائي،
+  إمكانية الوصول، اللغة، فحص ذاتي) مع فواصل، وزرا رجوع وبحث بأيقونات،
+  والبحث المصفّي كما هو.
+- **المتجر:** بطاقات إضافات احترافية — مربع أيقونة بنفسجي بأيقونة إضافة،
+  الاسم العربي + الإنجليزي، الوصف، سطر الإصدار + الحجم + حد أندرويد،
+  زر تثبيت بأيقونة تنزيل يتحول بعد التثبيت إلى صف «مثبّتة في هذا التبويب ✓»
+  بأيقونة صح خضراء؛ وحقل بحث بأيقونة وزرا «بحث في المتجر» / «فتح المتجر»
+  متوازيان بلا تصادم نص.
+- بلا تغيير في السلوك: نفس الميزات والنصوص والمحركات والتبويبات
+  والمجموعات ومنطق المتجر — الإصلاح تجميلي وتنظيمي فقط. ولم يُمسّ
+  إصلاح انهيار v1.2 (حامل `TabRuntime`، الإغلاق في `onDestroy`،
+  `configChanges`).
+
+## What changed in v1.9 (store-screen overlap fix + professional vector-icon UI)
+
+- **v1.8 overlap bug — cause and fix:** the «سوق الإضافات» screen was
+  rendered as the last sibling inside `Box(Modifier.fillMaxSize())` in
+  `TabActivity`, its root a full-screen `Column` with no background and
+  no top offset — so its title and intro paragraph started at y=0 on
+  top of the tab toolbar (shield + address pill + ★ + + + tab count +
+  ⋮) and the web page, and the mixed-direction intro lines (Arabic +
+  AMO / .crx / Gecko) collided with each other. Fix: the screen is now
+  rendered inside the tab's own `Column`, below the toolbar and status
+  rows, in place of the web view (`weight 1f`), with its own opaque
+  `Surface` and a `LazyColumn` with 16dp padding — nothing in it can
+  reach under the toolbar. The intro is split into short separate
+  paragraphs, and every Latin token (AMO / .xpi / .crx / Gecko /
+  Add to Firefox) sits in its own `Text` inside a `Row` so RTL bidi
+  cannot merge it into the Arabic. Other screens of the same class were
+  audited: the kill-switch block screen is an intentional opaque
+  full-screen layer with its own content, the ⋮ menu is a bottom sheet,
+  and edit dialogs are `AlertDialog`s — none draws text under a toolbar.
+- **Real vector icons:** added `androidx.compose.material:material-icons-extended`
+  (BOM 2024.02.00 manages it to 1.6.1, verified on Maven Central), and
+  every text-glyph icon (★ ⋮ ◈ ◍ ⌕ ▭ ⊞ ⋯ ⚙ ← → ↗ ↻ ◷ ↓ ● ✕ ⌃ › ▲ ▼ ☰ ▦ ❐ ◑ 🛡 🌐)
+  was replaced with an `ImageVector` on every screen; `FirefoxMenuRow`
+  and `FirefoxMenuAction` now take `ImageVector` instead of `String`.
+- **Tab toolbar:** blue vector shield + address pill with lock icon and
+  16dp corners + bookmark star + + button + new `FirefoxTabCountBadge`
+  (Firefox-style rounded-square tab counter) + ⋮ menu, evenly spaced,
+  never overlapping the content below.
+- **Manager / tab grid:** private badge with icon, new count badge,
+  grid/list and groups buttons as vector icons, `FirefoxSectionHeader`
+  (icon + title + divider), cards at 12dp spacing/padding with thumbnail,
+  title, URL and group colour dot, bottom search pill + + button with icon.
+- **⋮ menu:** same order, vector icons throughout (back/forward/share/
+  refresh, VPN, bookmarks, find-in-page, desktop site, extensions,
+  history/bookmarks/downloads/passwords, more, settings) with
+  `ChevronRight`/`ExpandLess` chevrons.
+- **Settings:** unified icon section headers (`FirefoxSectionHeader`:
+  General, Tabs, Homepage, Customise, Passwords, Autofill, Accessibility,
+  Language, Self-check) with dividers, vector back/search buttons, same
+  filtering search.
+- **Store:** professional add-on cards — purple icon tile with extension
+  icon, Arabic + English names, description, version + size + Android-min
+  line, install button with download icon turning into a green-check
+  «مثبّتة في هذا التبويب ✓» row; search field with icon and aligned
+  «بحث في المتجر» / «فتح المتجر» buttons, no text collisions.
+- No behaviour change: same features, strings, engines, tabs, groups and
+  store logic — a look-and-layout fix only. The v1.2 crash fix
+  (`TabRuntime` holder, shutdown in `onDestroy`, `configChanges`) was not
+  touched.

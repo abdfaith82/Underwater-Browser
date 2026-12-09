@@ -1,20 +1,38 @@
 package com.abd.underwater
 
 import android.content.Context
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -177,7 +195,7 @@ fun resolveAmoFileUrl(slug: String, fallbackUrl: String): String {
         val conn = URL(AMO_API_BASE + slug + "/").openConnection() as HttpURLConnection
         conn.connectTimeout = 10000
         conn.readTimeout = 10000
-        conn.setRequestProperty("User-Agent", "Underwater/1.8 (Android; GeckoView)")
+        conn.setRequestProperty("User-Agent", "Underwater/1.9 (Android; GeckoView)")
         conn.setRequestProperty("Accept", "application/json")
         if (conn.responseCode != 200) return@runCatching fallbackUrl
         val body = conn.inputStream.bufferedReader().use { it.readText() }
@@ -236,7 +254,7 @@ suspend fun installCuratedAddon(
             val conn = URL(url).openConnection() as HttpURLConnection
             conn.connectTimeout = 15000
             conn.readTimeout = 60000
-            conn.setRequestProperty("User-Agent", "Underwater/1.8 (Android; GeckoView)")
+            conn.setRequestProperty("User-Agent", "Underwater/1.9 (Android; GeckoView)")
             if (conn.responseCode != 200) {
                 throw IllegalStateException("الخادم رد ${conn.responseCode} عند تنزيل الإضافة.")
             }
@@ -280,15 +298,29 @@ fun isCuratedInstalled(installed: List<ExtInfo>, addon: CuratedAddon): Boolean {
     return installed.any { it.name.equals(addon.nameEn, ignoreCase = true) }
 }
 
-/** شاشة «سوق الإضافات» — تُعرض كطبقة ملء الشاشة داخل
- * التبويب (فوق صفحة الويب)، وتُغلق بزر الرجوع. */
+/** شاشة «سوق الإضافات» — تُعرض تحت شريط التبويب مباشرة
+ * (v1.9: لم تعد طبقة ملء شاشة فوق الشريط).
+ *
+ * سبب خلل v1.8 (تداخل النص): كانت الشاشة تُرسم كشقيق
+ * أخير داخل Box(Modifier.fillMaxSize()) في TabActivity،
+ * وجذرها Column بملء الشاشة بلا خلفية وبلا إزاحة علوية —
+ * فبدأ عنوانها «سوق الإضافات» وفقرتها من y=0 فوق صف
+ * شريط التبويب (الدرع + حبة العنوان + ★ + + + العدّاد + ⋮)
+ * وفوق صفحة الويب معاً. الإصلاح: تُرسم الآن داخل عمود
+ * التبويب نفسه، تحت الشريط وصفوف الحالة، مكان GeckoView
+ * (weight 1f)، بسطح معتم خاص بها، وقائمتها LazyColumn
+ * بحواف 16dp — فلا عنصر فيها يستطيع الوصول تحت الشريط.
+ * والفقرة التمهيدية مقسّمة إلى فقرات قصيرة منفصلة، وكل
+ * رمز لاتيني (AMO / .xpi / .crx / Gecko) في Text مستقل
+ * داخل Row حتى لا يدمجه اتجاه RTL مع النص العربي. */
 @Composable
 fun AddonStoreScreen(
     ctx: Context,
     tabId: Int,
     runtime: GeckoRuntime,
     onBack: () -> Unit,
-    onOpenAmo: (String) -> Unit
+    onOpenAmo: (String) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
     val extList by ExtUiState.extensions.collectAsState()
@@ -300,101 +332,237 @@ fun AddonStoreScreen(
         AddonStoreUi.message.value = ""
         ExtStore.refreshList(ctx, tabId, runtime)
     }
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+    Surface(
+        modifier = modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
     ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        LazyColumn(
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("سوق الإضافات", style = MaterialTheme.typography.headlineSmall)
-            OutlinedButton(onClick = onBack) { Text("رجوع") }
-        }
-        Text(
-            "متجر فايرفوكس (AMO) هو المتجر العامل في Underwater. " +
-                "متجرا كروم ومايكروسوفت إيدج متجران لمتصفحات كروميوم — " +
-                "إضافاتهما (.crx) لا تعمل على محرك فايرفوكس (Gecko) " +
-                "أصلاً، ولا يوجد محوّل يعمل (محوّل Chrome Store " +
-                "Foxified متوقف منذ 2018). القائمة أدناه تعرض نسخ " +
-                "فايرفوكس من أشهر الإضافات — بتثبيت بنقرة واحدة.",
-            style = MaterialTheme.typography.bodyMedium
-        )
-        Text(
-            "التثبيت في هذا التبويب فقط — كل تبويب ملف تعريف " +
-                "مستقل، والإضافة يجب أن تكون موقَّعة من Mozilla.",
-            style = MaterialTheme.typography.bodySmall
-        )
-        if (storeMessage.isNotEmpty()) {
-            Text(storeMessage, style = MaterialTheme.typography.bodyMedium)
-        }
-        if (extMessage.isNotEmpty()) {
-            Text(extMessage, style = MaterialTheme.typography.bodyMedium)
-        }
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            label = { Text("ابحث في متجر فايرفوكس") },
-            placeholder = { Text("مثال: ad blocker") }
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = {
-                val q = searchQuery.trim()
-                val url = if (q.isEmpty()) AMO_ANDROID_URL
-                else AMO_ANDROID_URL + "search/?q=" +
-                    URLEncoder.encode(q, "UTF-8")
-                onOpenAmo(url)
-            }) { Text("بحث في المتجر") }
-            OutlinedButton(onClick = { onOpenAmo(AMO_ANDROID_URL) }) {
-                Text("فتح المتجر")
-            }
-        }
-        Text(
-            "في صفحة المتجر: زر «Add to Firefox» يفتح حوار " +
-                "التثبيت مباشرة، وإن بدأ تنزيل ‎.xpi عادياً يُعترض " +
-                "ويُثبَّت من هنا.",
-            style = MaterialTheme.typography.bodySmall
-        )
-        Text("إضافات مختارة — تثبيت بنقرة واحدة", style = MaterialTheme.typography.titleMedium)
-        CURATED_ADDONS.forEach { addon ->
-            val installed = isCuratedInstalled(extList, addon)
-            val installing = installingSlug == addon.slug
-            Column(
-                Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    "${addon.nameAr} (${addon.nameEn})",
-                    style = MaterialTheme.typography.titleMedium
-                )
-                Text(addon.descAr, style = MaterialTheme.typography.bodyMedium)
-                Text(
-                    "الإصدار ${addon.version} • ${addon.sizeLabel}" +
-                        (if (addon.androidMin != null) " • أندرويد ${addon.androidMin} فما فوق" else ""),
-                    style = MaterialTheme.typography.bodySmall
-                )
-                if (addon.caveat != null) {
-                    Text(addon.caveat, style = MaterialTheme.typography.bodySmall)
-                }
-                if (installed) {
-                    Text("مثبّتة في هذا التبويب ✓", style = MaterialTheme.typography.bodyMedium)
-                } else if (installing) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        CircularProgressIndicator()
-                        Text("جارٍ التنزيل والتثبيت…", style = MaterialTheme.typography.bodySmall)
+            item {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Filled.ArrowBack, contentDescription = "رجوع")
                     }
-                } else {
-                    Button(onClick = {
-                        scope.launch {
-                            installCuratedAddon(ctx, tabId, runtime, addon)
+                    Text(
+                        "سوق الإضافات",
+                        style = MaterialTheme.typography.headlineSmall,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    )
+                ) {
+                    Column(
+                        Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            "متجر فايرفوكس هو المتجر العامل في Underwater — " +
+                                "القائمة أدناه تعرض نسخ فايرفوكس من أشهر " +
+                                "الإضافات، بتثبيت بنقرة واحدة.",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        // رموز لاتينية في أسطر مستقلة: كل رمز في
+                        // Text خاص به داخل Row، فلا يصطدم اتجاه
+                        // RTL بالعربية المجاورة.
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("المتجر العامل: ", style = MaterialTheme.typography.bodyMedium)
+                            Text("AMO", style = MaterialTheme.typography.bodyMedium)
                         }
-                    }) { Text("تثبيت") }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("صيغة الإضافات: ", style = MaterialTheme.typography.bodyMedium)
+                            Text(".xpi", style = MaterialTheme.typography.bodyMedium)
+                            Text(" — موقَّعة من Mozilla", style = MaterialTheme.typography.bodyMedium)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("إضافات كروم وإيدج: ", style = MaterialTheme.typography.bodyMedium)
+                            Text(".crx", style = MaterialTheme.typography.bodyMedium)
+                            Text(" — لا تعمل على محرك ", style = MaterialTheme.typography.bodyMedium)
+                            Text("Gecko", style = MaterialTheme.typography.bodyMedium)
+                        }
+                        Text(
+                            "لا يوجد محوّل يعمل من إضافات كروم إلى فايرفوكس " +
+                                "(المحوّل القديم متوقف منذ 2018).",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            "التثبيت في هذا التبويب فقط — كل تبويب ملف تعريف " +
+                                "مستقل، والإضافة يجب أن تكون موقَّعة من Mozilla.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+            if (storeMessage.isNotEmpty()) {
+                item { Text(storeMessage, style = MaterialTheme.typography.bodyMedium) }
+            }
+            if (extMessage.isNotEmpty()) {
+                item { Text(extMessage, style = MaterialTheme.typography.bodyMedium) }
+            }
+            item {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    leadingIcon = {
+                        Icon(Icons.Filled.Search, contentDescription = null)
+                    },
+                    label = { Text("ابحث في متجر فايرفوكس") },
+                    placeholder = { Text("مثال: ad blocker") }
+                )
+            }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            val q = searchQuery.trim()
+                            val url = if (q.isEmpty()) AMO_ANDROID_URL
+                            else AMO_ANDROID_URL + "search/?q=" +
+                                URLEncoder.encode(q, "UTF-8")
+                            onOpenAmo(url)
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("بحث في المتجر") }
+                    OutlinedButton(
+                        onClick = { onOpenAmo(AMO_ANDROID_URL) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            Icons.Filled.OpenInBrowser,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text("فتح المتجر")
+                    }
+                }
+            }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        "في صفحة المتجر، زر التثبيت يفتح حوار التثبيت " +
+                            "مباشرة، وإن بدأ تنزيل عادي يُعترض ويُثبَّت من هنا.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("اسم زر التثبيت في المتجر: ", style = MaterialTheme.typography.bodySmall)
+                        Text("Add to Firefox", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+            item {
+                FirefoxSectionHeader(
+                    "إضافات مختارة — تثبيت بنقرة واحدة",
+                    Icons.Filled.Extension
+                )
+            }
+            items(CURATED_ADDONS) { addon ->
+                val installed = isCuratedInstalled(extList, addon)
+                val installing = installingSlug == addon.slug
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    )
+                ) {
+                    Column(
+                        Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                Modifier.size(48.dp)
+                                    .background(
+                                        FirefoxColors.FirefoxPurple,
+                                        RoundedCornerShape(12.dp)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Filled.Extension,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    addon.nameAr,
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    addon.nameEn,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Text(addon.descAr, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "الإصدار ${addon.version} • ${addon.sizeLabel}" +
+                                (if (addon.androidMin != null) " • أندرويد ${addon.androidMin} فما فوق" else ""),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (addon.caveat != null) {
+                            Text(
+                                addon.caveat,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = FirefoxColors.WarningAmber
+                            )
+                        }
+                        if (installed) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.Check,
+                                    contentDescription = null,
+                                    tint = FirefoxColors.SuccessGreen,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    "مثبّتة في هذا التبويب ✓",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = FirefoxColors.SuccessGreen
+                                )
+                            }
+                        } else if (installing) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator()
+                                Text("جارٍ التنزيل والتثبيت…", style = MaterialTheme.typography.bodySmall)
+                            }
+                        } else {
+                            Button(onClick = {
+                                scope.launch {
+                                    installCuratedAddon(ctx, tabId, runtime, addon)
+                                }
+                            }) {
+                                Icon(
+                                    Icons.Filled.Download,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text("تثبيت")
+                            }
+                        }
+                    }
                 }
             }
         }
